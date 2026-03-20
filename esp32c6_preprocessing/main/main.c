@@ -11,7 +11,7 @@
 #include "esp_log.h"
 #include "esp_adc/adc_oneshot.h"
 #include "driver/uart.h"
-
+#include "led_strip.h"
 const static char *TAG = "ADC_APP";
 
 /*---------------------------------------------------------------
@@ -33,6 +33,41 @@ const static char *TAG = "ADC_APP";
 
 #define REQ_CMD_READ_ADC            0x01
 
+#define LED_STRIP_GPIO 8
+#define LED_STRIP_NUM_LEDS 1
+static led_strip_handle_t led_strip = NULL;
+
+void blink_led_strip_task(void *pvParameters) {
+    led_strip_config_t strip_config = {
+        .strip_gpio_num = LED_STRIP_GPIO,
+        .max_leds = LED_STRIP_NUM_LEDS,
+    };
+#if CONFIG_BLINK_LED_STRIP_BACKEND_RMT || 1
+    led_strip_rmt_config_t rmt_config = {
+        .resolution_hz = 10 * 1000 * 1000,
+        .flags.with_dma = false,
+    };
+    ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip));
+#elif CONFIG_BLINK_LED_STRIP_BACKEND_SPI
+    led_strip_spi_config_t spi_config = {
+        .spi_bus = SPI2_HOST,
+        .flags.with_dma = true,
+    };
+    ESP_ERROR_CHECK(led_strip_new_spi_device(&strip_config, &spi_config, &led_strip));
+#endif
+    ESP_ERROR_CHECK(led_strip_clear(led_strip));
+    uint8_t s_led_state = 0;
+    while (1) {
+        if (s_led_state) {
+            led_strip_set_pixel(led_strip, 0, 20, 20, 1); // Đỏ
+            led_strip_refresh(led_strip);
+        } else {
+            led_strip_clear(led_strip);
+        }
+        s_led_state = !s_led_state;
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
 static const adc_channel_t adc1_channels[ADC_CHANNEL_COUNT] = {
     ADC_CHANNEL_1,
     ADC_CHANNEL_2,
@@ -177,6 +212,7 @@ void app_main(void)
 
     xTaskCreate(adc_log_task, "adc_log_task", 2048, NULL, 5, NULL);
     xTaskCreate(uart_request_task, "uart_request_task", 2048, NULL, 4, NULL);
+    xTaskCreate(blink_led_strip_task, "blink_led_strip_task", 2048, NULL, 3, NULL);
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(1000));
