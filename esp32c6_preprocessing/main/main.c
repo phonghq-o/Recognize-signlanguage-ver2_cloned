@@ -146,12 +146,41 @@ static void adc_log_task(void *pvParameters)
     }
 }
 
+static void log_hex_bytes(const char *label, const uint8_t *data, int len)
+{
+    if (data == NULL || len <= 0) {
+        return;
+    }
+
+    char buf[3 * 32 + 1] = { 0 };
+    int offset = 0;
+    int max_len = len;
+    if (max_len > 32) {
+        max_len = 32;
+    }
+
+    for (int i = 0; i < max_len; i++) {
+        int written = snprintf(&buf[offset], sizeof(buf) - offset, "%02X ", data[i]);
+        if (written <= 0) {
+            break;
+        }
+        offset += written;
+        if (offset >= (int)sizeof(buf)) {
+            break;
+        }
+    }
+    //ESP_LOGI(TAG, "%s (%dB): %s", label, len, buf);
+}
+
 static void uart_request_task(void *pvParameters)
 {
     (void)pvParameters;
     while (1) {
         uint8_t rx_buf[32] = { 0 };
-        int rx_len = uart_read_bytes(UART_PORT_NUM, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(20));
+        int rx_len = uart_read_bytes(UART_PORT_NUM, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(10));
+        if (rx_len > 0) {
+            log_hex_bytes("UART RX", rx_buf, rx_len);
+        }
         bool request = false;
         for (int i = 0; i < rx_len; i++) {
             if (uart_request_ready(rx_buf[i])) {
@@ -170,13 +199,14 @@ static void uart_request_task(void *pvParameters)
         }
         uint16_t crc = crc16_ccitt(payload, sizeof(payload));
         uint8_t frame[2 + sizeof(payload) + 2 + 2] = { 0 };
-        frame[0] = FRAME_START_0;
-        frame[1] = FRAME_START_1;
+        frame[0] = 0x00;
+        frame[1] = 0x00;
         memcpy(&frame[2], payload, sizeof(payload));
         frame[2 + sizeof(payload)] = (uint8_t)(crc & 0xFF);
         frame[3 + sizeof(payload)] = (uint8_t)((crc >> 8) & 0xFF);
-        frame[4 + sizeof(payload)] = FRAME_END_0;
-        frame[5 + sizeof(payload)] = FRAME_END_1;
+        frame[4 + sizeof(payload)] = 0xFF;
+        frame[5 + sizeof(payload)] = 0xFF;
+        log_hex_bytes("UART TX", frame, sizeof(frame));
         uart_write_bytes(UART_PORT_NUM, frame, sizeof(frame));
     }
 }

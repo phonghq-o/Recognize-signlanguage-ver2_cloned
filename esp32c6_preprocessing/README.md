@@ -45,7 +45,7 @@ AA 55 01 55 AA
 
 ### Response Frame
 
-- Start: 0xAA 0x55
+- Start: 0x00 0x00
 - Payload: 10 bytes (5x uint16 little-endian ADC values)
 - CRC16-CCITT: 2 bytes (little-endian, poly 0x1021, init 0xFFFF)
-- End: 0x55 0xAA
+- End: 0xFF 0xFF
