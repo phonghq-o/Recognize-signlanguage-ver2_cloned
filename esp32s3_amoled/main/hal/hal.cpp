@@ -76,23 +76,19 @@ bool hal_i2s_std_init(i2s_port_t port,
         return false;
     }
 
-    i2s_std_config_t std_cfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-        .gpio_cfg = {
-            .mclk = gpio_cfg->mclk,
-            .bclk = gpio_cfg->bclk,
-            .ws = gpio_cfg->ws,
-            .dout = gpio_cfg->dout,
-            .din = gpio_cfg->din,
-            .invert_flags = {
-                .mclk_inv = false,
-                .bclk_inv = false,
-                .ws_inv = false,
-            },
-        },
-    };
+    i2s_std_config_t std_cfg = {};
+    std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate);
+    std_cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    std_cfg.gpio_cfg.mclk = gpio_cfg->mclk;
+    std_cfg.gpio_cfg.bclk = gpio_cfg->bclk;
+    std_cfg.gpio_cfg.ws = gpio_cfg->ws;
+    std_cfg.gpio_cfg.dout = gpio_cfg->dout;
+    std_cfg.gpio_cfg.din = gpio_cfg->din;
+    std_cfg.gpio_cfg.invert_flags.mclk_inv = false;
+    std_cfg.gpio_cfg.invert_flags.bclk_inv = false;
+    std_cfg.gpio_cfg.invert_flags.ws_inv = false;
     std_cfg.clk_cfg.mclk_multiple = mclk_multiple;
+    std_cfg.clk_cfg.ext_clk_freq_hz = 0;
 
     if (i2s_channel_init_std_mode(*tx_handle, &std_cfg) != ESP_OK) {
         return false;

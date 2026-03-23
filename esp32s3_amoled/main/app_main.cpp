@@ -3,6 +3,7 @@
 #include "driver/gpio.h"
 #include "driver/i2c.h"
 #include "esp_log.h"
+#include "nvs_flash.h"
 
 #include "drivers_qmi8658.h"
 #include "drivers_es8311.h"
@@ -16,6 +17,17 @@
 #include "services_battery.h"
 
 extern "C" void app_main() {
+    esp_err_t nvs_ret = nvs_flash_init();
+    if (nvs_ret == ESP_ERR_NVS_NO_FREE_PAGES || nvs_ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        nvs_ret = nvs_flash_init();
+    }
+    if (nvs_ret != ESP_OK) {
+        ESP_LOGE("APP", "NVS init failed: %s", esp_err_to_name(nvs_ret));
+        vTaskDelete(nullptr);
+    }
+
+
     ImuConfig imu_cfg = {};
     imu_cfg.i2c_port = I2C_NUM_0;
     imu_cfg.i2c_addr = 0x6B;
@@ -89,7 +101,7 @@ extern "C" void app_main() {
     uart_cfg.uart_port = UART_NUM_0;
     uart_cfg.baud_rate = 115200;
     uart_cfg.task_stack_bytes = 4096;
-    uart_cfg.task_priority = 9;
+    uart_cfg.task_priority = 3;
     uart_cfg.interval_ms = 100;
 
     if (!flex_uart_service_start(&uart_cfg)) {
@@ -130,10 +142,11 @@ extern "C" void app_main() {
     BatteryServiceConfig battery_cfg = {};
     battery_cfg.interval_ms = 2000;
     battery_cfg.task_stack_bytes = 3072;
-    battery_cfg.task_priority = 4;
+    battery_cfg.task_priority = 10;
 
     if (!battery_service_start(&battery_cfg)) {
         ESP_LOGE("APP", "Battery service start failed");
         vTaskDelete(nullptr);
     }
+
 }

@@ -42,15 +42,19 @@ static void uart_task(void *arg) {
     (void)arg;
 
     const uint8_t req_frame[5] = {0xAA, 0x55, 0x01, 0x55, 0xAA};
+    const size_t payload_len = 10;
+    const size_t crc_len = 2;
     uint16_t values[5] = {};
-    uint8_t payload[10] = {};
-    uint8_t crc_bytes[2] = {};
-    uint8_t rx_byte = 0;
+    uint8_t payload[payload_len] = {};
+    uint8_t crc_bytes[crc_len] = {};
     size_t payload_index = 0;
     size_t crc_index = 0;
 
     const TickType_t req_interval = pdMS_TO_TICKS(s_cfg.interval_ms);
+    const TickType_t resp_timeout = pdMS_TO_TICKS(30);
     TickType_t last_req_tick = xTaskGetTickCount();
+    TickType_t last_rx_tick = 0;
+    bool waiting_for_response = false;
 
     enum ParseState {
         WAIT_START_0,
@@ -69,73 +73,102 @@ static void uart_task(void *arg) {
         if ((now - last_req_tick) >= req_interval) {
             hal_uart_write(s_cfg.uart_port, req_frame, sizeof(req_frame));
             last_req_tick = now;
+            waiting_for_response = true;
         }
 
-        int len = hal_uart_read(s_cfg.uart_port, &rx_byte, 1, pdMS_TO_TICKS(10));
+        if (waiting_for_response && (now - last_req_tick) > resp_timeout) {
+            state = WAIT_START_0;
+            payload_index = 0;
+            crc_index = 0;
+            waiting_for_response = false;
+        }
+
+        uint8_t rx_buf[32] = {};
+        int len = hal_uart_read(s_cfg.uart_port, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(5));
         if (len <= 0) {
             continue;
         }
 
-        switch (state) {
-        case WAIT_START_0:
-            if (rx_byte == 0x00) {
-                state = WAIT_START_1;
-            }
-            break;
-        case WAIT_START_1:
-            if (rx_byte == 0x00) {
-                payload_index = 0;
-                state = READ_PAYLOAD;
-            } else {
-                state = WAIT_START_0;
-            }
-            break;
-        case READ_PAYLOAD:
-            payload[payload_index++] = rx_byte;
-            if (payload_index == sizeof(payload)) {
-                crc_index = 0;
-                state = READ_CRC;
-            }
-            break;
-        case READ_CRC:
-            crc_bytes[crc_index++] = rx_byte;
-            if (crc_index == sizeof(crc_bytes)) {
-                state = WAIT_END_0;
-            }
-            break;
-        case WAIT_END_0:
-            if (rx_byte == 0xFF) {
-                state = WAIT_END_1;
-            } else {
-                state = WAIT_START_0;
-            }
-            break;
-        case WAIT_END_1:
-            if (rx_byte == 0xFF) {
-                uint16_t crc_rx = static_cast<uint16_t>(crc_bytes[0]) |
-                                  (static_cast<uint16_t>(crc_bytes[1]) << 8);
-                uint16_t crc_calc = crc16_ccitt(payload, sizeof(payload));
+        for (int i = 0; i < len; ++i) {
+            uint8_t rx_byte = rx_buf[i];
 
-                if (crc_rx != crc_calc) {
-                    ESP_LOGW(TAG, "CRC mismatch: rx=%04X calc=%04X", crc_rx, crc_calc);
+            if (last_rx_tick != 0 && (now - last_rx_tick) > resp_timeout) {
+                state = WAIT_START_0;
+                payload_index = 0;
+                crc_index = 0;
+            }
+            last_rx_tick = now;
+
+            switch (state) {
+            case WAIT_START_0:
+                if (rx_byte == 0x00) {
+                    state = WAIT_START_1;
+                }
+                break;
+            case WAIT_START_1:
+                if (rx_byte == 0x00) {
+                    payload_index = 0;
+                    state = READ_PAYLOAD;
+                } else {
+                    state = WAIT_START_0;
+                }
+                break;
+            case READ_PAYLOAD:
+                if (payload_index < payload_len) {
+                    payload[payload_index++] = rx_byte;
+                } else {
                     state = WAIT_START_0;
                     break;
                 }
-
-                for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
-                    values[i] = static_cast<uint16_t>(payload[i * 2]) |
-                                (static_cast<uint16_t>(payload[i * 2 + 1]) << 8);
+                if (payload_index == payload_len) {
+                    crc_index = 0;
+                    state = READ_CRC;
                 }
-                memcpy(s_values, values, sizeof(values));
-                lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
-                ESP_LOGI(TAG, "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16,
-                         values[0], values[1], values[2], values[3], values[4]);
+                break;
+            case READ_CRC:
+                if (crc_index < crc_len) {
+                    crc_bytes[crc_index++] = rx_byte;
+                } else {
+                    state = WAIT_START_0;
+                    break;
+                }
+                if (crc_index == crc_len) {
+                    state = WAIT_END_0;
+                }
+                break;
+            case WAIT_END_0:
+                if (rx_byte == 0xFF) {
+                    state = WAIT_END_1;
+                } else {
+                    state = WAIT_START_0;
+                }
+                break;
+            case WAIT_END_1:
+                if (rx_byte == 0xFF) {
+                    uint16_t crc_rx = static_cast<uint16_t>(crc_bytes[0]) |
+                                      (static_cast<uint16_t>(crc_bytes[1]) << 8);
+                    uint16_t crc_calc = crc16_ccitt(payload, payload_len);
+
+                    if (crc_rx != crc_calc) {
+                        ESP_LOGW(TAG, "CRC mismatch: rx=%04X calc=%04X", crc_rx, crc_calc);
+                        state = WAIT_START_0;
+                        break;
+                    }
+
+                    for (size_t j = 0; j < FLEX_SENSOR_COUNT; ++j) {
+                        values[j] = static_cast<uint16_t>(payload[j * 2]) |
+                                    (static_cast<uint16_t>(payload[j * 2 + 1]) << 8);
+                    }
+                    memcpy(s_values, values, sizeof(values));
+                    lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
+                    waiting_for_response = false;
+                }
+                state = WAIT_START_0;
+                break;
+            default:
+                state = WAIT_START_0;
+                break;
             }
-            state = WAIT_START_0;
-            break;
-        default:
-            state = WAIT_START_0;
-            break;
         }
     }
 }

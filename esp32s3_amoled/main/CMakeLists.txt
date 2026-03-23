@@ -11,8 +11,10 @@ idf_component_register(SRCS
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
-                    INCLUDE_DIRS "." "hal" "drivers" "services"
-                    REQUIRES XPowersLib SensorLib
+                    "app/log_app.c"
+                    "app/setting_app.c"
+                    INCLUDE_DIRS "." "hal" "drivers" "services" "app"
+                    REQUIRES XPowersLib SensorLib nvs_flash
                     EMBED_FILES "services/canon.pcm")   
                     
                     

@@ -79,6 +79,8 @@ static const adc_channel_t adc1_channels[ADC_CHANNEL_COUNT] = {
 static int adc_raw[ADC_CHANNEL_COUNT];
 static adc_oneshot_unit_handle_t adc1_handle;
 
+static const uint8_t k_req_pattern[] = {0xAA, 0x55, 0x01, 0x55, 0xAA};
+
 static uint16_t crc16_ccitt(const uint8_t *data, size_t length)
 {
     uint16_t crc = 0xFFFF;
@@ -97,40 +99,60 @@ static uint16_t crc16_ccitt(const uint8_t *data, size_t length)
 
 static bool uart_request_ready(uint8_t byte)
 {
-    enum {
-        REQ_WAIT_START_0 = 0,
-        REQ_WAIT_START_1,
-        REQ_WAIT_CMD,
-        REQ_WAIT_END_0,
-        REQ_WAIT_END_1,
-    };
-    static uint8_t state = REQ_WAIT_START_0;
+    static size_t req_index = 0;
 
-    switch (state) {
-    case REQ_WAIT_START_0:
-        state = (byte == FRAME_START_0) ? REQ_WAIT_START_1 : REQ_WAIT_START_0;
-        break;
-    case REQ_WAIT_START_1:
-        state = (byte == FRAME_START_1) ? REQ_WAIT_CMD : REQ_WAIT_START_0;
-        break;
-    case REQ_WAIT_CMD:
-        state = (byte == REQ_CMD_READ_ADC) ? REQ_WAIT_END_0 : REQ_WAIT_START_0;
-        break;
-    case REQ_WAIT_END_0:
-        state = (byte == FRAME_END_0) ? REQ_WAIT_END_1 : REQ_WAIT_START_0;
-        break;
-    case REQ_WAIT_END_1:
-        state = (byte == FRAME_END_1) ? REQ_WAIT_START_0 : REQ_WAIT_START_0;
-        if (byte == FRAME_END_1) {
-            return true;
-        }
-        break;
-    default:
-        state = REQ_WAIT_START_0;
-        break;
+    if (byte == k_req_pattern[req_index]) {
+        req_index++;
+    } else {
+        req_index = (byte == k_req_pattern[0]) ? 1 : 0;
+    }
+
+    if (req_index == sizeof(k_req_pattern)) {
+        req_index = 0;
+        return true;
     }
 
     return false;
+}
+
+static void read_adc_values(uint16_t *values, size_t count)
+{
+    if (values == NULL || count < ADC_CHANNEL_COUNT) {
+        return;
+    }
+
+    for (int i = 0; i < ADC_CHANNEL_COUNT; i++) {
+        int raw = 0;
+        if (adc_oneshot_read(adc1_handle, adc1_channels[i], &raw) == ESP_OK) {
+            values[i] = (uint16_t)raw;
+        } else {
+            values[i] = 0;
+        }
+    }
+}
+
+static void build_response_frame(uint8_t *frame, size_t frame_len, const uint16_t *values)
+{
+    if (frame == NULL || frame_len < 16 || values == NULL) {
+        return;
+    }
+
+    uint8_t payload[ADC_CHANNEL_COUNT * 2] = { 0 };
+    for (int i = 0; i < ADC_CHANNEL_COUNT; i++) {
+        uint16_t value = values[i];
+        payload[i * 2] = (uint8_t)(value & 0xFF);
+        payload[i * 2 + 1] = (uint8_t)((value >> 8) & 0xFF);
+    }
+
+    uint16_t crc = crc16_ccitt(payload, sizeof(payload));
+
+    frame[0] = 0x00;
+    frame[1] = 0x00;
+    memcpy(&frame[2], payload, sizeof(payload));
+    frame[2 + sizeof(payload)] = (uint8_t)(crc & 0xFF);
+    frame[3 + sizeof(payload)] = (uint8_t)((crc >> 8) & 0xFF);
+    frame[4 + sizeof(payload)] = 0xFF;
+    frame[5 + sizeof(payload)] = 0xFF;
 }
 
 static void adc_log_task(void *pvParameters)
@@ -169,7 +191,7 @@ static void log_hex_bytes(const char *label, const uint8_t *data, int len)
             break;
         }
     }
-    //ESP_LOGI(TAG, "%s (%dB): %s", label, len, buf);
+    ESP_LOGI(TAG, "%s (%dB): %s", label, len, buf);
 }
 
 static void uart_request_task(void *pvParameters)
@@ -177,12 +199,13 @@ static void uart_request_task(void *pvParameters)
     (void)pvParameters;
     while (1) {
         uint8_t rx_buf[32] = { 0 };
-        int rx_len = uart_read_bytes(UART_PORT_NUM, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(10));
+        int rx_len = uart_read_bytes(UART_PORT_NUM, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(20));
         if (rx_len > 0) {
             log_hex_bytes("UART RX", rx_buf, rx_len);
         }
         bool request = false;
         for (int i = 0; i < rx_len; i++) {
+           // ESP_LOGI(TAG, "UART RX byte: 0x%02X", rx_buf[i]);
             if (uart_request_ready(rx_buf[i])) {
                 request = true;
             }
@@ -191,21 +214,11 @@ static void uart_request_task(void *pvParameters)
             continue;
         }
 
-        uint8_t payload[ADC_CHANNEL_COUNT * 2] = { 0 };
-        for (int i = 0; i < ADC_CHANNEL_COUNT; i++) {
-            uint16_t value = (uint16_t)adc_raw[i];
-            payload[i * 2] = (uint8_t)(value & 0xFF);
-            payload[i * 2 + 1] = (uint8_t)((value >> 8) & 0xFF);
-        }
-        uint16_t crc = crc16_ccitt(payload, sizeof(payload));
-        uint8_t frame[2 + sizeof(payload) + 2 + 2] = { 0 };
-        frame[0] = 0x00;
-        frame[1] = 0x00;
-        memcpy(&frame[2], payload, sizeof(payload));
-        frame[2 + sizeof(payload)] = (uint8_t)(crc & 0xFF);
-        frame[3 + sizeof(payload)] = (uint8_t)((crc >> 8) & 0xFF);
-        frame[4 + sizeof(payload)] = 0xFF;
-        frame[5 + sizeof(payload)] = 0xFF;
+        uint16_t values[ADC_CHANNEL_COUNT] = { 0 };
+        read_adc_values(values, ADC_CHANNEL_COUNT);
+
+        uint8_t frame[16] = { 0 };
+        build_response_frame(frame, sizeof(frame), values);
         log_hex_bytes("UART TX", frame, sizeof(frame));
         uart_write_bytes(UART_PORT_NUM, frame, sizeof(frame));
     }
@@ -240,8 +253,8 @@ void app_main(void)
         ESP_ERROR_CHECK(adc_oneshot_config_channel(adc1_handle, adc1_channels[i], &config));
     }
 
-    xTaskCreate(adc_log_task, "adc_log_task", 2048, NULL, 5, NULL);
-    xTaskCreate(uart_request_task, "uart_request_task", 2048, NULL, 4, NULL);
+    xTaskCreate(adc_log_task, "adc_log_task", 2048, NULL, 1, NULL);
+    xTaskCreate(uart_request_task, "uart_request_task", 2048, NULL, 2, NULL);
     xTaskCreate(blink_led_strip_task, "blink_led_strip_task", 2048, NULL, 3, NULL);
 
     while (1) {
