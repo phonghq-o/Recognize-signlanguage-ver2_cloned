@@ -1,6 +1,7 @@
 version: "1.0.0"
 
 dependencies:
+  espressif/es8311: "^1.0.0"
   espressif/esp_io_expander_tca9554: "^1.0.1"
   idf: ">5.0.4,!=5.1.1"
 

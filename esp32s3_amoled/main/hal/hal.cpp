@@ -4,7 +4,35 @@
 
 static const char *TAG = "HAL_UART";
 
+struct I2cBusState {
+    bool initialized;
+    gpio_num_t sda;
+    gpio_num_t scl;
+    uint32_t clk_hz;
+};
+
+static I2cBusState s_i2c_bus_state[I2C_NUM_MAX] = {};
+
 bool hal_i2c_master_init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl, uint32_t clk_hz) {
+    if (port < 0 || port >= I2C_NUM_MAX) {
+        return false;
+    }
+
+    I2cBusState &bus_state = s_i2c_bus_state[port];
+    if (bus_state.initialized) {
+        if (bus_state.sda == sda && bus_state.scl == scl && bus_state.clk_hz == clk_hz) {
+            return true;
+        }
+
+        ESP_LOGE(TAG,
+                 "I2C port %d already initialized with different config (sda=%d scl=%d clk=%u)",
+                 static_cast<int>(port),
+                 static_cast<int>(bus_state.sda),
+                 static_cast<int>(bus_state.scl),
+                 static_cast<unsigned>(bus_state.clk_hz));
+        return false;
+    }
+
     i2c_config_t conf = {};
     conf.mode = I2C_MODE_MASTER;
     conf.sda_io_num = sda;
@@ -17,7 +45,68 @@ bool hal_i2c_master_init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl, uint32
         return false;
     }
 
-    if (i2c_driver_install(port, conf.mode, 0, 0, 0) != ESP_OK) {
+    esp_err_t i2c_install_ret = i2c_driver_install(port, conf.mode, 0, 0, 0);
+    if (i2c_install_ret != ESP_OK && i2c_install_ret != ESP_ERR_INVALID_STATE && i2c_install_ret != ESP_FAIL) {
+        return false;
+    }
+
+    bus_state.initialized = true;
+    bus_state.sda = sda;
+    bus_state.scl = scl;
+    bus_state.clk_hz = clk_hz;
+
+    return true;
+}
+
+bool hal_i2s_std_init(i2s_port_t port,
+                      i2s_role_t role,
+                      uint32_t sample_rate,
+                      i2s_mclk_multiple_t mclk_multiple,
+                      const HalI2sStdGpioConfig *gpio_cfg,
+                      i2s_chan_handle_t *tx_handle,
+                      i2s_chan_handle_t *rx_handle) {
+    if (gpio_cfg == nullptr || tx_handle == nullptr || rx_handle == nullptr) {
+        return false;
+    }
+
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(port, role);
+    chan_cfg.auto_clear = true;
+
+    if (i2s_new_channel(&chan_cfg, tx_handle, rx_handle) != ESP_OK) {
+        return false;
+    }
+
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sample_rate),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = gpio_cfg->mclk,
+            .bclk = gpio_cfg->bclk,
+            .ws = gpio_cfg->ws,
+            .dout = gpio_cfg->dout,
+            .din = gpio_cfg->din,
+            .invert_flags = {
+                .mclk_inv = false,
+                .bclk_inv = false,
+                .ws_inv = false,
+            },
+        },
+    };
+    std_cfg.clk_cfg.mclk_multiple = mclk_multiple;
+
+    if (i2s_channel_init_std_mode(*tx_handle, &std_cfg) != ESP_OK) {
+        return false;
+    }
+
+    if (i2s_channel_init_std_mode(*rx_handle, &std_cfg) != ESP_OK) {
+        return false;
+    }
+
+    if (i2s_channel_enable(*tx_handle) != ESP_OK) {
+        return false;
+    }
+
+    if (i2s_channel_enable(*rx_handle) != ESP_OK) {
         return false;
     }
 

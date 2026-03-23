@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "hal.h"
+#include "services_lcd.h"
 
 static const char *TAG = "FLEX_SENSOR";
 
@@ -126,6 +127,7 @@ static void uart_task(void *arg) {
                                 (static_cast<uint16_t>(payload[i * 2 + 1]) << 8);
                 }
                 memcpy(s_values, values, sizeof(values));
+                lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
                 ESP_LOGI(TAG, "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16 "\t%" PRIu16,
                          values[0], values[1], values[2], values[3], values[4]);
             }

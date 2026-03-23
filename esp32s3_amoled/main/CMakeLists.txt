@@ -2,10 +2,19 @@ idf_component_register(SRCS
                     "app_main.cpp"
                     "hal/hal.cpp"
                     "drivers/drivers_qmi8658.cpp"
+                    "drivers/drivers_es8311.cpp"
+                    "drivers/drivers_pcf85063.cpp"
+                    "drivers/drivers_axp2101.cpp"
                     "services/services_imu.cpp"
                     "services/services_flexsensor.cpp"
+                    "services/services_audio.cpp"
+                    "services/services_battery.cpp"
+                    "services/services_rtc.cpp"
                     "services/services_lcd.c"
-                    INCLUDE_DIRS "." "hal" "drivers" "services")
+                    INCLUDE_DIRS "." "hal" "drivers" "services"
+                    REQUIRES XPowersLib SensorLib
+                    EMBED_FILES "services/canon.pcm")   
+                    
                     
 set_source_files_properties(
     ${LV_DEMOS_SOURCES}

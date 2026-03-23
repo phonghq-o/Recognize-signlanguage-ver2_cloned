@@ -1,8 +1,4 @@
-if("${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}" VERSION_GREATER_EQUAL "5.3")
-    set(PRIV_REQ "esp_driver_gpio")
-else()
-    set(PRIV_REQ "driver")
-endif()
+set(PRIV_REQ "driver")
 
 idf_component_register(
     SRCS "esp_io_expander.c"

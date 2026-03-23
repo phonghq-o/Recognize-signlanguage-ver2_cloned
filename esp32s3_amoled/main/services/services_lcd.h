@@ -1,6 +1,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
 
 #include "freertos/FreeRTOS.h"
 
@@ -14,6 +16,10 @@ typedef struct LcdServiceConfig {
 } LcdServiceConfig;
 
 bool lcd_service_start(const LcdServiceConfig *cfg);
+void lcd_service_set_battery_percent(int percent);
+void lcd_service_set_time(uint8_t hour, uint8_t minute, uint8_t second);
+void lcd_service_set_flex_values(const uint16_t *values, size_t count);
+void lcd_service_set_imu_values(float ax, float ay, float az, float gx, float gy, float gz, bool data_ready);
 
 #ifdef __cplusplus
 }

@@ -5,9 +5,15 @@
 #include "esp_log.h"
 
 #include "drivers_qmi8658.h"
+#include "drivers_es8311.h"
+#include "drivers_pcf85063.h"
+#include "drivers_axp2101.h"
 #include "services_imu.h"
 #include "services_flexsensor.h"
 #include "services_lcd.h"
+#include "services_audio.h"
+#include "services_rtc.h"
+#include "services_battery.h"
 
 extern "C" void app_main() {
     ImuConfig imu_cfg = {};
@@ -19,6 +25,53 @@ extern "C" void app_main() {
 
     if (!imu_driver_init(&imu_cfg)) {
         ESP_LOGE("APP", "IMU init failed");
+        vTaskDelete(nullptr);
+    }
+
+    RtcConfig rtc_cfg = {};
+    rtc_cfg.i2c_port = I2C_NUM_0;
+    rtc_cfg.i2c_addr = 0x51;
+    rtc_cfg.sda_pin = GPIO_NUM_15;
+    rtc_cfg.scl_pin = GPIO_NUM_14;
+    rtc_cfg.i2c_clk_hz = 100000;
+
+    if (!rtc_driver_init(&rtc_cfg)) {
+        ESP_LOGE("APP", "RTC init failed");
+        vTaskDelete(nullptr);
+    }
+
+    PmuConfig pmu_cfg = {};
+    pmu_cfg.i2c_port = I2C_NUM_0;
+    pmu_cfg.i2c_addr = 0x34;
+    pmu_cfg.sda_pin = GPIO_NUM_15;
+    pmu_cfg.scl_pin = GPIO_NUM_14;
+    pmu_cfg.i2c_clk_hz = 100000;
+
+    if (!pmu_driver_init(&pmu_cfg)) {
+        ESP_LOGE("APP", "PMU init failed");
+        vTaskDelete(nullptr);
+    }
+
+    AudioCodecConfig audio_cfg = {};
+    audio_cfg.i2c_port = I2C_NUM_0;
+    audio_cfg.i2c_addr = ES8311_ADDRRES_0;
+    audio_cfg.i2c_sda_pin = GPIO_NUM_15;
+    audio_cfg.i2c_scl_pin = GPIO_NUM_14;
+    audio_cfg.i2s_port = I2S_NUM_0;
+    audio_cfg.i2s_mclk_pin = GPIO_NUM_16;
+    audio_cfg.i2s_bclk_pin = GPIO_NUM_9;
+    audio_cfg.i2s_ws_pin = GPIO_NUM_45;
+    audio_cfg.i2s_dout_pin = GPIO_NUM_8;
+    audio_cfg.i2s_din_pin = GPIO_NUM_10;
+    audio_cfg.sample_rate = 16000;
+    audio_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
+    audio_cfg.voice_volume = 50;
+    audio_cfg.mic_gain = ES8311_MIC_GAIN_18DB;
+    audio_cfg.enable_power_amp = true;
+    audio_cfg.power_amp_pin = GPIO_NUM_46;
+
+    if (!audio_codec_driver_init(&audio_cfg)) {
+        ESP_LOGE("APP", "Audio codec init failed");
         vTaskDelete(nullptr);
     }
 
@@ -50,6 +103,37 @@ extern "C" void app_main() {
 
     if (!lcd_service_start(&lcd_cfg)) {
         ESP_LOGE("APP", "LCD service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    AudioServiceConfig audio_svc_cfg = {};
+    audio_svc_cfg.frame_bytes = 2400;
+    audio_svc_cfg.task_stack_bytes = 4096;
+    audio_svc_cfg.task_priority = 6;
+    audio_svc_cfg.io_timeout_ticks = pdMS_TO_TICKS(1000);
+
+    if (!audio_service_start(&audio_svc_cfg)) {
+        ESP_LOGE("APP", "Audio service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    RtcServiceConfig rtc_service_cfg = {};
+    rtc_service_cfg.interval_ms = 1000;
+    rtc_service_cfg.task_stack_bytes = 3072;
+    rtc_service_cfg.task_priority = 4;
+
+    if (!rtc_service_start(&rtc_service_cfg)) {
+        ESP_LOGE("APP", "RTC service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    BatteryServiceConfig battery_cfg = {};
+    battery_cfg.interval_ms = 2000;
+    battery_cfg.task_stack_bytes = 3072;
+    battery_cfg.task_priority = 4;
+
+    if (!battery_service_start(&battery_cfg)) {
+        ESP_LOGE("APP", "Battery service start failed");
         vTaskDelete(nullptr);
     }
 }

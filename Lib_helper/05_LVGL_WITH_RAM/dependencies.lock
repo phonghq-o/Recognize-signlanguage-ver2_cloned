@@ -2,13 +2,11 @@ dependencies:
   esp_lcd_sh8601:
     dependencies: []
     source:
-      path: 
-        C:\Users\vmchanh\Documents\GitHub\Recognize-signlanguage-ver2\Lib_helper\05_LVGL_WITH_RAM\components\esp_lcd_sh8601
+      path: /Users/vochanh/Documents/GitHub/Recognize-signlanguage-ver2/Lib_helper/05_LVGL_WITH_RAM/components/esp_lcd_sh8601
       type: local
     version: 1.0.0
   espressif/cmake_utilities:
-    component_hash: 
-      351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
+    component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
     dependencies:
     - name: idf
       require: private
@@ -18,8 +16,7 @@ dependencies:
       type: service
     version: 0.5.3
   espressif/esp_io_expander:
-    component_hash: 
-      034903704f65e3994d7cce9d080b19d89525cf6d416574b932826adf680f3942
+    component_hash: 034903704f65e3994d7cce9d080b19d89525cf6d416574b932826adf680f3942
     dependencies:
     - name: idf
       require: private
@@ -29,8 +26,7 @@ dependencies:
       type: service
     version: 1.2.0
   espressif/esp_io_expander_tca9554:
-    component_hash: 
-      e9e49ddb1038c2b54b13c51b5e3e6dbdd10a878959c8ab0e0a7c8206316add61
+    component_hash: e9e49ddb1038c2b54b13c51b5e3e6dbdd10a878959c8ab0e0a7c8206316add61
     dependencies:
     - name: idf
       require: private
@@ -46,24 +42,21 @@ dependencies:
   espressif/esp_lcd_touch:
     dependencies: []
     source:
-      path: 
-        C:\Users\vmchanh\Documents\GitHub\Recognize-signlanguage-ver2\Lib_helper\05_LVGL_WITH_RAM\components\espressif__esp_lcd_touch
+      path: /Users/vochanh/Documents/GitHub/Recognize-signlanguage-ver2/Lib_helper/05_LVGL_WITH_RAM/components/espressif__esp_lcd_touch
       type: local
     version: 1.1.1
   espressif/esp_lcd_touch_ft5x06:
     dependencies: []
     source:
-      path: 
-        C:\Users\vmchanh\Documents\GitHub\Recognize-signlanguage-ver2\Lib_helper\05_LVGL_WITH_RAM\components\espressif__esp_lcd_touch_ft5x06
+      path: /Users/vochanh/Documents/GitHub/Recognize-signlanguage-ver2/Lib_helper/05_LVGL_WITH_RAM/components/espressif__esp_lcd_touch_ft5x06
       type: local
     version: 1.0.6
   idf:
     source:
       type: idf
-    version: 5.3.1
+    version: 5.2.6
   lvgl/lvgl:
-    component_hash: 
-      d7c1ac037ae6e85d94897f807d6e7ba0946a83e720074fc95a4f6241da9f9f53
+    component_hash: d7c1ac037ae6e85d94897f807d6e7ba0946a83e720074fc95a4f6241da9f9f53
     dependencies: []
     source:
       registry_url: https://components.espressif.com/

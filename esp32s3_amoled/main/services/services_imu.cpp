@@ -7,6 +7,7 @@
 #include "esp_log.h"
 
 #include "drivers_qmi8658.h"
+#include "services_lcd.h"
 
 static const char *TAG = "IMU_SERVICE";
 
@@ -22,7 +23,15 @@ static void imu_task(void *arg) {
         if (imu_driver_read(&sample)) {
             if (!sample.data_ready) {
                 ESP_LOGW(TAG, "Data not ready yet");
+                lcd_service_set_imu_values(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
             } else {
+                lcd_service_set_imu_values(sample.ax,
+                                           sample.ay,
+                                           sample.az,
+                                           sample.gx,
+                                           sample.gy,
+                                           sample.gz,
+                                           true);
                 ;
                 //ESP_LOGI(TAG, "ACCEL:\t%.5f\t%.5f\t%.5f\tGYRO:\t%.5f\t%.5f\t%.5f", sample.ax, sample.ay, sample.az, sample.gx/10, sample.gy/10, sample.gz/10);
             }
