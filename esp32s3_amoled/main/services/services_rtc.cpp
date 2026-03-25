@@ -9,6 +9,12 @@
 
 static const char *TAG = "RTC_SERVICE";
 
+#if (portNUM_PROCESSORS > 1)
+static constexpr BaseType_t RTC_TASK_CORE = 1;
+#else
+static constexpr BaseType_t RTC_TASK_CORE = 0;
+#endif
+
 static RtcServiceConfig s_cfg = {};
 
 static void rtc_task(void *arg) {
@@ -44,13 +50,14 @@ bool rtc_service_start(const RtcServiceConfig *cfg) {
 
     s_cfg = *cfg;
 
-    BaseType_t ok = xTaskCreate(
+    BaseType_t ok = xTaskCreatePinnedToCore(
         rtc_task,
         "rtc_service_task",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,
-        nullptr);
+        nullptr,
+        RTC_TASK_CORE);
 
     return ok == pdPASS;
 }

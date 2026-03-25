@@ -27,7 +27,9 @@ constexpr uint8_t ADV_CONFIG_FLAG = (1 << 0);
 constexpr uint8_t SCAN_RSP_CONFIG_FLAG = (1 << 1);
 constexpr uint16_t CHAR_VALUE_LEN_MAX = 0x200;
 constexpr size_t JSON_BUF_SIZE = 256;
+constexpr int64_t NOTIFY_INTERVAL_MS = 33;
 constexpr const char *NVS_BLE_NS = "ble_gatt";
+constexpr const char *NVS_KEY_BLE_EN = "ble_en";
 constexpr const char *NVS_KEY_ADV_EN = "adv_en";
 
 struct GattsProfile {
@@ -66,12 +68,13 @@ static BleGattServiceConfig s_cfg = {
 };
 
 static bool s_started = false;
-static bool s_adv_enabled = true;
+static bool s_ble_enabled = true;
 static bool s_notify_enabled = false;
 static uint8_t s_adv_config_done = 0;
 static esp_gatt_char_prop_t s_property = 0;
 static BleGattStatus s_status = {};
 static int64_t s_timestamp_ms = 0;
+static int64_t s_last_notify_ms = 0;
 static float s_imu_values[6] = {0};
 static uint16_t s_flex_values[5] = {0};
 
@@ -123,34 +126,39 @@ static void format_bda(char *dst, size_t dst_size, const uint8_t bda[6]) {
              bda[5]);
 }
 
-static void load_adv_enabled_from_nvs(void) {
+static void load_ble_enabled_from_nvs(void) {
     nvs_handle_t nvs_handle = 0;
     esp_err_t ret = nvs_open(NVS_BLE_NS, NVS_READONLY, &nvs_handle);
     if (ret == ESP_ERR_NVS_NOT_FOUND) {
-        s_adv_enabled = true;
+        s_ble_enabled = true;
         return;
     }
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "NVS open for read failed: %s", esp_err_to_name(ret));
-        s_adv_enabled = true;
+        s_ble_enabled = true;
         return;
     }
 
     uint8_t value = 1;
-    ret = nvs_get_u8(nvs_handle, NVS_KEY_ADV_EN, &value);
+    ret = nvs_get_u8(nvs_handle, NVS_KEY_BLE_EN, &value);
     if (ret == ESP_OK) {
-        s_adv_enabled = (value != 0);
+        s_ble_enabled = (value != 0);
     } else if (ret == ESP_ERR_NVS_NOT_FOUND) {
-        s_adv_enabled = true;
+        ret = nvs_get_u8(nvs_handle, NVS_KEY_ADV_EN, &value);
+        if (ret == ESP_OK) {
+            s_ble_enabled = (value != 0);
+        } else {
+            s_ble_enabled = true;
+        }
     } else {
-        ESP_LOGW(TAG, "NVS read adv_en failed: %s", esp_err_to_name(ret));
-        s_adv_enabled = true;
+        ESP_LOGW(TAG, "NVS read ble_en failed: %s", esp_err_to_name(ret));
+        s_ble_enabled = true;
     }
 
     nvs_close(nvs_handle);
 }
 
-static void save_adv_enabled_to_nvs(bool enabled) {
+static void save_ble_enabled_to_nvs(bool enabled) {
     nvs_handle_t nvs_handle = 0;
     esp_err_t ret = nvs_open(NVS_BLE_NS, NVS_READWRITE, &nvs_handle);
     if (ret != ESP_OK) {
@@ -158,12 +166,12 @@ static void save_adv_enabled_to_nvs(bool enabled) {
         return;
     }
 
-    ret = nvs_set_u8(nvs_handle, NVS_KEY_ADV_EN, enabled ? 1 : 0);
+    ret = nvs_set_u8(nvs_handle, NVS_KEY_BLE_EN, enabled ? 1 : 0);
     if (ret == ESP_OK) {
         ret = nvs_commit(nvs_handle);
     }
     if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "NVS write adv_en failed: %s", esp_err_to_name(ret));
+        ESP_LOGW(TAG, "NVS write ble_en failed: %s", esp_err_to_name(ret));
     }
 
     nvs_close(nvs_handle);
@@ -238,6 +246,11 @@ static void notify_sensor_json_if_enabled(void) {
         return;
     }
 
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_last_notify_ms != 0 && (now_ms - s_last_notify_ms) < NOTIFY_INTERVAL_MS) {
+        return;
+    }
+
     char json[JSON_BUF_SIZE] = {0};
     size_t json_len = build_sensor_json(json, sizeof(json));
     if (json_len == 0) {
@@ -250,6 +263,7 @@ static void notify_sensor_json_if_enabled(void) {
                                 static_cast<uint16_t>(json_len),
                                 reinterpret_cast<uint8_t *>(json),
                                 false);
+    s_last_notify_ms = now_ms;
 }
 
 static void gap_event_handler(esp_gap_ble_cb_event_t event,
@@ -257,13 +271,13 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
     switch (event) {
         case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
             s_adv_config_done &= (~ADV_CONFIG_FLAG);
-            if (s_adv_config_done == 0 && s_adv_enabled) {
+            if (s_adv_config_done == 0 && s_ble_enabled && !s_status.connected) {
                 esp_ble_gap_start_advertising(&s_adv_params);
             }
             break;
         case ESP_GAP_BLE_SCAN_RSP_DATA_SET_COMPLETE_EVT:
             s_adv_config_done &= (~SCAN_RSP_CONFIG_FLAG);
-            if (s_adv_config_done == 0 && s_adv_enabled) {
+            if (s_adv_config_done == 0 && s_ble_enabled && !s_status.connected) {
                 esp_ble_gap_start_advertising(&s_adv_params);
             }
             break;
@@ -400,6 +414,7 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
                                        static_cast<uint16_t>(param->write.value[0]);
                 if (descr_value == 0x0001 && (s_property & ESP_GATT_CHAR_PROP_BIT_NOTIFY)) {
                     s_notify_enabled = true;
+                    s_last_notify_ms = 0;
                     notify_sensor_json_if_enabled();
                 } else if (descr_value == 0x0000) {
                     s_notify_enabled = false;
@@ -413,6 +428,12 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             s_status.connected = true;
             s_status.conn_id = param->connect.conn_id;
             format_bda(s_status.remote_addr, sizeof(s_status.remote_addr), param->connect.remote_bda);
+            if (s_ble_enabled) {
+                esp_err_t adv_ret = esp_ble_gap_stop_advertising();
+                if (adv_ret != ESP_OK && adv_ret != ESP_ERR_INVALID_STATE) {
+                    ESP_LOGW(TAG, "Stop advertising on connect failed: %s", esp_err_to_name(adv_ret));
+                }
+            }
             ESP_LOGI(TAG,
                      "Client connected: %02x:%02x:%02x:%02x:%02x:%02x",
                      param->connect.remote_bda[0],
@@ -424,12 +445,14 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
             break;
 
         case ESP_GATTS_DISCONNECT_EVT:
-            ESP_LOGI(TAG, "Client disconnected, restart advertising");
+            ESP_LOGI(TAG, "Client disconnected");
             s_status.connected = false;
+            s_status.conn_id = 0xFFFF;
             s_notify_enabled = false;
+            s_last_notify_ms = 0;
             memset(s_status.remote_addr, 0, sizeof(s_status.remote_addr));
             snprintf(s_status.remote_addr, sizeof(s_status.remote_addr), "--:--:--:--:--:--");
-            if (s_adv_enabled) {
+            if (s_ble_enabled) {
                 esp_ble_gap_start_advertising(&s_adv_params);
             }
             break;
@@ -487,11 +510,12 @@ bool ble_gatt_service_start(const BleGattServiceConfig *cfg) {
     }
 
     memset(&s_status, 0, sizeof(s_status));
-    load_adv_enabled_from_nvs();
+    load_ble_enabled_from_nvs();
     s_status.service_uuid = s_cfg.service_uuid;
     s_status.characteristic_uuid = s_cfg.characteristic_uuid;
     s_status.mtu = s_cfg.local_mtu;
-    s_status.advertising_enabled = s_adv_enabled;
+    s_status.ble_enabled = s_ble_enabled;
+    s_status.advertising_enabled = s_ble_enabled;
     s_status.conn_id = 0xFFFF;
     snprintf(s_status.remote_addr, sizeof(s_status.remote_addr), "--:--:--:--:--:--");
     if (s_cfg.device_name != nullptr) {
@@ -579,41 +603,61 @@ bool ble_gatt_service_get_status(BleGattStatus *out_status) {
     return true;
 }
 
-bool ble_gatt_service_set_advertising_enabled(bool enabled) {
-    if (enabled == s_adv_enabled) {
+bool ble_gatt_service_set_enabled(bool enabled) {
+    if (enabled == s_ble_enabled) {
         return true;
     }
 
-    s_adv_enabled = enabled;
+    s_ble_enabled = enabled;
+    s_status.ble_enabled = enabled;
     s_status.advertising_enabled = enabled;
-    save_adv_enabled_to_nvs(enabled);
+    save_ble_enabled_to_nvs(enabled);
 
     if (!s_started) {
         return true;
     }
 
-    if (enabled) {
-        if (!s_status.connected) {
-            esp_err_t ret = esp_ble_gap_start_advertising(&s_adv_params);
-            if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-                ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(ret));
-                return false;
+    if (!enabled) {
+        s_notify_enabled = false;
+        if (s_status.connected) {
+            esp_err_t close_ret = esp_ble_gatts_close(
+                s_profile_tab[PROFILE_APP_ID].gatts_if,
+                s_profile_tab[PROFILE_APP_ID].conn_id);
+            if (close_ret != ESP_OK && close_ret != ESP_ERR_INVALID_STATE) {
+                ESP_LOGW(TAG, "Close GATT connection failed: %s", esp_err_to_name(close_ret));
             }
         }
+
+        esp_err_t stop_ret = esp_ble_gap_stop_advertising();
+        if (stop_ret != ESP_OK && stop_ret != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Stop advertising failed: %s", esp_err_to_name(stop_ret));
+            return false;
+        }
+        s_status.advertising = false;
         return true;
     }
 
-    esp_err_t ret = esp_ble_gap_stop_advertising();
-    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "Stop advertising failed: %s", esp_err_to_name(ret));
-        return false;
+    if (!s_status.connected && s_adv_config_done == 0) {
+        esp_err_t start_ret = esp_ble_gap_start_advertising(&s_adv_params);
+        if (start_ret != ESP_OK && start_ret != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(start_ret));
+            return false;
+        }
     }
-    s_status.advertising = false;
+
     return true;
 }
 
+bool ble_gatt_service_get_enabled(void) {
+    return s_ble_enabled;
+}
+
+bool ble_gatt_service_set_advertising_enabled(bool enabled) {
+    return ble_gatt_service_set_enabled(enabled);
+}
+
 bool ble_gatt_service_get_advertising_enabled(void) {
-    return s_adv_enabled;
+    return s_ble_enabled;
 }
 
 void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz) {
@@ -634,5 +678,4 @@ void ble_gatt_service_update_flex(const uint16_t *values, size_t count) {
 
     memcpy(s_flex_values, values, sizeof(s_flex_values));
     s_timestamp_ms = esp_timer_get_time() / 1000;
-    notify_sensor_json_if_enabled();
 }

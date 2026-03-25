@@ -16,6 +16,7 @@
 #include "services_rtc.h"
 #include "services_battery.h"
 #include "services_ble_gatt.h"
+#include "services_ai.h"
 
 extern "C" void app_main() {
     esp_err_t nvs_ret = nvs_flash_init();
@@ -100,7 +101,7 @@ extern "C" void app_main() {
     }
 
     ImuServiceConfig svc_cfg = {};
-    svc_cfg.interval_ms = 100;
+    svc_cfg.interval_ms = 33;
     svc_cfg.task_stack_bytes = 4096;
     svc_cfg.task_priority = 10;
 
@@ -158,6 +159,15 @@ extern "C" void app_main() {
 
     if (!battery_service_start(&battery_cfg)) {
         ESP_LOGE("APP", "Battery service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    AiServiceConfig ai_cfg = {};
+    ai_cfg.tensor_arena_size = 3000 * 1024;
+    ai_cfg.prefer_psram = true;
+
+    if (!ai_service_start(&ai_cfg)) {
+        ESP_LOGE("APP", "AI architecture service start failed");
         vTaskDelete(nullptr);
     }
 

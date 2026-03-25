@@ -22,6 +22,13 @@ void log_app_set_flex_values(const uint16_t *values, size_t count);
 
 void log_app_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames);
 
-void log_app_set_imu_values(float ax, float ay, float az, float gx, float gy, float gz, bool data_ready);
+void log_app_set_imu_values(float ax,
+                            float ay,
+                            float az,
+                            float gx,
+                            float gy,
+                            float gz,
+                            float temperature_c,
+                            bool data_ready);
 
 #endif /* LOG_APP_H */

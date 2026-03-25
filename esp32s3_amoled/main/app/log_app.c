@@ -7,6 +7,10 @@
 #define SENSOR_HISTORY_SECONDS (5)
 #define SENSOR_SAMPLE_PERIOD_MS (100)
 #define SENSOR_HISTORY_POINTS ((SENSOR_HISTORY_SECONDS * 1000) / SENSOR_SAMPLE_PERIOD_MS)
+#define ACCEL_DISPLAY_MIN (-8000)
+#define ACCEL_DISPLAY_MAX (8000)
+#define GYRO_DISPLAY_MIN (-100000)
+#define GYRO_DISPLAY_MAX (100000)
 
 enum SensorChannelId {
     SENSOR_CH_F1 = 0,
@@ -27,11 +31,19 @@ static lv_obj_t *s_sensor_charts[SENSOR_CH_COUNT] = {0};
 static lv_chart_series_t *s_sensor_series[SENSOR_CH_COUNT] = {0};
 static lv_obj_t *s_sensor_value_labels[SENSOR_CH_COUNT] = {0};
 static lv_obj_t *s_uart_stats_label = NULL;
+static uint32_t s_uart_req_sent = 0;
+static uint32_t s_uart_rx_frames = 0;
+static float s_sample_frequency_hz = 0.0f;
+static float s_qmi_temperature_c = 0.0f;
+static bool s_has_temperature = false;
+static uint32_t s_sample_window_start_ms = 0;
+static uint32_t s_sample_window_count = 0;
 
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_log_screen = NULL;
 static lv_obj_t *s_log_app_icon = NULL;
 static bool s_log_transitioning = false;
+static lv_timer_t *s_log_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
 static bool s_close_anim_running = false;
 static int16_t s_log_icon_x = 12;
@@ -59,6 +71,55 @@ static int32_t clamp_i32(int32_t value, int32_t min_value, int32_t max_value)
         return max_value;
     }
     return value;
+}
+
+static void update_info_box_label(void)
+{
+    if (s_uart_stats_label == NULL) {
+        return;
+    }
+
+    uint32_t rate_tenths = 0;
+    if (s_uart_req_sent > 0) {
+        uint64_t scaled = (uint64_t)s_uart_rx_frames * 1000ULL;
+        rate_tenths = (uint32_t)((scaled + (s_uart_req_sent / 2)) / s_uart_req_sent);
+    }
+
+    int32_t imu_hz_x10 = (int32_t)(s_sample_frequency_hz * 10.0f);
+    if (imu_hz_x10 < 0) {
+        imu_hz_x10 = 0;
+    }
+    int32_t imu_hz_i = imu_hz_x10 / 10;
+    int32_t imu_hz_f = imu_hz_x10 % 10;
+
+    if (s_has_temperature) {
+        int32_t temp_x10 = (int32_t)(s_qmi_temperature_c * 10.0f);
+        bool temp_negative = (temp_x10 < 0);
+        int32_t temp_abs_x10 = temp_negative ? -temp_x10 : temp_x10;
+        int32_t temp_i = temp_abs_x10 / 10;
+        int32_t temp_f = temp_abs_x10 % 10;
+
+        lv_label_set_text_fmt(s_uart_stats_label,
+                              "sent=%lu\nrx=%lu\nrate=%lu.%01lu%%\nimu=%ld.%01ldHz\ntemp=%s%ld.%01ldC",
+                              (unsigned long)s_uart_req_sent,
+                              (unsigned long)s_uart_rx_frames,
+                              (unsigned long)(rate_tenths / 10),
+                              (unsigned long)(rate_tenths % 10),
+                              (long)imu_hz_i,
+                              (long)imu_hz_f,
+                              temp_negative ? "-" : "",
+                              (long)temp_i,
+                              (long)temp_f);
+    } else {
+        lv_label_set_text_fmt(s_uart_stats_label,
+                              "sent=%lu\nrx=%lu\nrate=%lu.%01lu%%\nimu=%ld.%01ldHz\ntemp=--",
+                              (unsigned long)s_uart_req_sent,
+                              (unsigned long)s_uart_rx_frames,
+                              (unsigned long)(rate_tenths / 10),
+                              (unsigned long)(rate_tenths % 10),
+                              (long)imu_hz_i,
+                              (long)imu_hz_f);
+    }
 }
 
 static void sensor_value_label_update(enum SensorChannelId channel, int32_t value)
@@ -165,20 +226,19 @@ static lv_obj_t *create_uart_stats_box(lv_obj_t *parent, int x, int y, int width
     lv_obj_set_style_radius(box, 6, LV_PART_MAIN);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *label = lv_label_create(box);
-    lv_label_set_text(label, "UART");
-    lv_obj_set_style_text_color(label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 4, 0);
-
     lv_obj_t *value_label = lv_label_create(box);
-    lv_label_set_text(value_label, "sent=--\nrx=--\nrate=--");
+    lv_label_set_text(value_label, "sent=--\nrx=--\nrate=--\nimu=--\ntemp=--");
     lv_obj_set_style_text_color(value_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+    lv_obj_set_style_pad_top(value_label, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(value_label, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(value_label, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(value_label, 0, LV_PART_MAIN);
+    lv_obj_set_style_text_line_space(value_label, 0, LV_PART_MAIN);
     lv_label_set_long_mode(value_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(value_label, width - 8);
-    lv_obj_align(value_label, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_align(value_label, LV_ALIGN_TOP_LEFT, 0, 0);
 
     return value_label;
 }
@@ -222,6 +282,23 @@ static void start_close_to_home_animation(void)
 {
     if (s_home_screen == NULL || s_close_anim_running) {
         return;
+    }
+
+    if (s_log_transitioning) {
+        s_log_transitioning = false;
+        if (s_log_open_timer != NULL) {
+            lv_timer_del(s_log_open_timer);
+            s_log_open_timer = NULL;
+        }
+        if (s_log_app_icon != NULL) {
+            lv_anim_del(s_log_app_icon, log_icon_anim_set_zoom);
+            lv_obj_set_style_transform_zoom(s_log_app_icon, 256, LV_PART_MAIN);
+        }
+    }
+
+    if (s_close_overlay != NULL) {
+        lv_obj_del(s_close_overlay);
+        s_close_overlay = NULL;
     }
 
     s_close_anim_running = true;
@@ -287,9 +364,17 @@ static void start_close_to_home_animation(void)
 
 static void log_app_open_timer_cb(lv_timer_t *t)
 {
-    (void)t;
+    if (t == s_log_open_timer) {
+        s_log_open_timer = NULL;
+    }
+
     if (s_log_app_icon != NULL) {
         lv_obj_set_style_transform_zoom(s_log_app_icon, 256, LV_PART_MAIN);
+    }
+
+    if (s_close_anim_running) {
+        s_log_transitioning = false;
+        return;
     }
 
     if (s_log_screen != NULL) {
@@ -308,7 +393,7 @@ static void log_screen_gesture_cb(lv_event_t *e)
 static void open_log_app_event_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_log_screen == NULL || s_log_app_icon == NULL || s_log_transitioning) {
+    if (s_log_screen == NULL || s_log_app_icon == NULL || s_log_transitioning || s_close_anim_running) {
         return;
     }
 
@@ -322,10 +407,15 @@ static void open_log_app_event_cb(lv_event_t *e)
     lv_anim_set_exec_cb(&anim_w, log_icon_anim_set_zoom);
     lv_anim_start(&anim_w);
 
-    lv_timer_t *timer = lv_timer_create_basic();
-    lv_timer_set_repeat_count(timer, 1);
-    lv_timer_set_period(timer, 220);
-    lv_timer_set_cb(timer, log_app_open_timer_cb);
+    if (s_log_open_timer != NULL) {
+        lv_timer_del(s_log_open_timer);
+        s_log_open_timer = NULL;
+    }
+
+    s_log_open_timer = lv_timer_create_basic();
+    lv_timer_set_repeat_count(s_log_open_timer, 1);
+    lv_timer_set_period(s_log_open_timer, 220);
+    lv_timer_set_cb(s_log_open_timer, log_app_open_timer_cb);
 }
 
 bool log_app_create(lv_obj_t *home_screen, lv_obj_t *log_screen, const LogAppConfig *cfg)
@@ -367,13 +457,13 @@ bool log_app_create(lv_obj_t *home_screen, lv_obj_t *log_screen, const LogAppCon
     create_sensor_chart_box(s_log_screen, SENSOR_CH_F4, "F4", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 1, box_w, box_h, 0, 4095);
     create_sensor_chart_box(s_log_screen, SENSOR_CH_F5, "F5", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 1, box_w, box_h, 0, 4095);
     
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AY, "AY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 2, box_w, box_h, -800, 800);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AZ, "AZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 2, box_w, box_h, -800, 800);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AX, "AX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 2, box_w, box_h, -800, 800);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_AY, "AY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_AZ, "AZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_AX, "AX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
 
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GY, "GY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 3, box_w, box_h, -10000, 10000);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GZ, "GZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 3, box_w, box_h, -10000, 10000);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GX, "GX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 3, box_w, box_h, -10000, 10000);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_GY, "GY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_GZ, "GZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_GX, "GX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
 
     s_log_app_icon = lv_obj_create(s_home_screen);
     lv_obj_set_size(s_log_app_icon, 168, 72);
@@ -424,36 +514,48 @@ void log_app_set_flex_values(const uint16_t *values, size_t count)
 
 void log_app_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
 {
-    if (s_uart_stats_label == NULL) {
-        return;
-    }
-
-    uint32_t rate_tenths = 0;
-    if (req_sent > 0) {
-        uint64_t scaled = (uint64_t)rx_frames * 1000ULL;
-        rate_tenths = (uint32_t)((scaled + (req_sent / 2)) / req_sent);
-    }
-
-    lv_label_set_text_fmt(s_uart_stats_label,
-                          "sent=%lu\nrx=%lu\nrate=%lu.%01lu%%",
-                          (unsigned long)req_sent,
-                          (unsigned long)rx_frames,
-                          (unsigned long)(rate_tenths / 10),
-                          (unsigned long)(rate_tenths % 10));
+    s_uart_req_sent = req_sent;
+    s_uart_rx_frames = rx_frames;
+    update_info_box_label();
 }
 
-void log_app_set_imu_values(float ax, float ay, float az, float gx, float gy, float gz, bool data_ready)
+void log_app_set_imu_values(float ax,
+                            float ay,
+                            float az,
+                            float gx,
+                            float gy,
+                            float gz,
+                            float temperature_c,
+                            bool data_ready)
 {
     if (!data_ready) {
         return;
     }
 
-    int32_t ax_q = clamp_i32((int32_t)(ax * 100.0f), -800, 800);
-    int32_t ay_q = clamp_i32((int32_t)(ay * 100.0f), -800, 800);
-    int32_t az_q = clamp_i32((int32_t)(az * 100.0f), -800, 800);
-    int32_t gx_q = clamp_i32((int32_t)(gx * 100.0f), -10000, 10000);
-    int32_t gy_q = clamp_i32((int32_t)(gy * 100.0f), -10000, 10000);
-    int32_t gz_q = clamp_i32((int32_t)(gz * 100.0f), -10000, 10000);
+    uint32_t now_ms = lv_tick_get();
+    if (s_sample_window_start_ms == 0) {
+        s_sample_window_start_ms = now_ms;
+        s_sample_window_count = 0;
+    }
+
+    ++s_sample_window_count;
+    uint32_t elapsed_ms = now_ms - s_sample_window_start_ms;
+    if (elapsed_ms >= 10000U) {
+        s_sample_frequency_hz = ((float)s_sample_window_count * 1000.0f) / (float)elapsed_ms;
+        s_sample_window_start_ms = now_ms;
+        s_sample_window_count = 0;
+    }
+
+    s_qmi_temperature_c = temperature_c;
+    s_has_temperature = true;
+    update_info_box_label();
+
+    int32_t ax_q = clamp_i32((int32_t)(ax * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
+    int32_t ay_q = clamp_i32((int32_t)(ay * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
+    int32_t az_q = clamp_i32((int32_t)(az * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
+    int32_t gx_q = clamp_i32((int32_t)(gx * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
+    int32_t gy_q = clamp_i32((int32_t)(gy * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
+    int32_t gz_q = clamp_i32((int32_t)(gz * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
 
     sensor_chart_push_value(SENSOR_CH_AX, ax_q);
     sensor_chart_push_value(SENSOR_CH_AY, ay_q);

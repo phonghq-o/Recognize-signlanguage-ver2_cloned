@@ -10,10 +10,11 @@ static lv_obj_t *s_ble_state_label = NULL;
 static lv_obj_t *s_ble_uuid_label = NULL;
 static lv_obj_t *s_ble_local_addr_label = NULL;
 static lv_obj_t *s_ble_remote_addr_label = NULL;
-static lv_obj_t *s_adv_switch = NULL;
-static lv_obj_t *s_adv_toggle_label = NULL;
+static lv_obj_t *s_ble_switch = NULL;
+static lv_obj_t *s_ble_toggle_label = NULL;
 static bool s_syncing_switch = false;
 static bool s_ble_transitioning = false;
+static lv_timer_t *s_ble_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
 static bool s_close_anim_running = false;
 static int16_t s_icon_x = 12;
@@ -38,7 +39,7 @@ static void start_close_to_home_animation(void);
 static void ble_open_event_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_ble_screen == NULL || s_ble_app_icon == NULL || s_ble_transitioning) {
+    if (s_ble_screen == NULL || s_ble_app_icon == NULL || s_ble_transitioning || s_close_anim_running) {
         return;
     }
 
@@ -52,17 +53,30 @@ static void ble_open_event_cb(lv_event_t *e)
     lv_anim_set_exec_cb(&anim_w, ble_icon_anim_set_zoom);
     lv_anim_start(&anim_w);
 
-    lv_timer_t *timer = lv_timer_create_basic();
-    lv_timer_set_repeat_count(timer, 1);
-    lv_timer_set_period(timer, 220);
-    lv_timer_set_cb(timer, ble_open_timer_cb);
+    if (s_ble_open_timer != NULL) {
+        lv_timer_del(s_ble_open_timer);
+        s_ble_open_timer = NULL;
+    }
+
+    s_ble_open_timer = lv_timer_create_basic();
+    lv_timer_set_repeat_count(s_ble_open_timer, 1);
+    lv_timer_set_period(s_ble_open_timer, 220);
+    lv_timer_set_cb(s_ble_open_timer, ble_open_timer_cb);
 }
 
 static void ble_open_timer_cb(lv_timer_t *t)
 {
-    (void)t;
+    if (t == s_ble_open_timer) {
+        s_ble_open_timer = NULL;
+    }
+
     if (s_ble_app_icon != NULL) {
         lv_obj_set_style_transform_zoom(s_ble_app_icon, 256, LV_PART_MAIN);
+    }
+
+    if (s_close_anim_running) {
+        s_ble_transitioning = false;
+        return;
     }
 
     if (s_ble_screen != NULL) {
@@ -111,6 +125,23 @@ static void start_close_to_home_animation(void)
 {
     if (s_home_screen == NULL || s_close_anim_running) {
         return;
+    }
+
+    if (s_ble_transitioning) {
+        s_ble_transitioning = false;
+        if (s_ble_open_timer != NULL) {
+            lv_timer_del(s_ble_open_timer);
+            s_ble_open_timer = NULL;
+        }
+        if (s_ble_app_icon != NULL) {
+            lv_anim_del(s_ble_app_icon, ble_icon_anim_set_zoom);
+            lv_obj_set_style_transform_zoom(s_ble_app_icon, 256, LV_PART_MAIN);
+        }
+    }
+
+    if (s_close_overlay != NULL) {
+        lv_obj_del(s_close_overlay);
+        s_close_overlay = NULL;
     }
 
     s_close_anim_running = true;
@@ -186,7 +217,7 @@ static void ble_refresh_timer_cb(lv_timer_t *t)
 static void ble_toggle_adv_event_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    if (s_syncing_switch || s_adv_switch == NULL) {
+    if (s_syncing_switch || s_ble_switch == NULL) {
         return;
     }
 
@@ -199,8 +230,8 @@ static void ble_toggle_adv_event_cb(lv_event_t *e)
         return;
     }
 
-    bool next_enabled = lv_obj_has_state(s_adv_switch, LV_STATE_CHECKED);
-    if (ble_gatt_service_set_advertising_enabled(next_enabled)) {
+    bool next_enabled = lv_obj_has_state(s_ble_switch, LV_STATE_CHECKED);
+    if (ble_gatt_service_set_enabled(next_enabled)) {
         BleGattStatus refreshed = {0};
         if (ble_gatt_service_get_status(&refreshed)) {
             ble_app_set_status(&refreshed);
@@ -286,25 +317,25 @@ bool ble_app_create(lv_obj_t *home_screen, lv_obj_t *ble_screen, const BleAppCon
     lv_obj_set_style_text_font(s_ble_remote_addr_label, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_align(s_ble_remote_addr_label, LV_ALIGN_TOP_LEFT, 8, 156);
 
-    s_adv_toggle_label = lv_label_create(info_box);
-    lv_label_set_text(s_adv_toggle_label, "Advertising: --");
-    lv_obj_set_style_text_color(s_adv_toggle_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(s_adv_toggle_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(s_adv_toggle_label, LV_ALIGN_TOP_LEFT, 8, 196);
+    s_ble_toggle_label = lv_label_create(info_box);
+    lv_label_set_text(s_ble_toggle_label, "BLE: --");
+    lv_obj_set_style_text_color(s_ble_toggle_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_ble_toggle_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(s_ble_toggle_label, LV_ALIGN_TOP_LEFT, 8, 196);
 
-    s_adv_switch = lv_switch_create(info_box);
-    lv_obj_set_size(s_adv_switch, 96, 54);
-    lv_obj_align(s_adv_switch, LV_ALIGN_TOP_RIGHT, -10, 184);
-    lv_obj_set_style_bg_color(s_adv_switch, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_adv_switch, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(s_adv_switch, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_adv_switch, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_adv_switch, lv_color_white(), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(s_adv_switch, LV_OPA_30, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s_adv_switch, lv_color_white(), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(s_adv_switch, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_move_foreground(s_adv_switch);
-    lv_obj_add_event_cb(s_adv_switch, ble_toggle_adv_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    s_ble_switch = lv_switch_create(info_box);
+    lv_obj_set_size(s_ble_switch, 96, 54);
+    lv_obj_align(s_ble_switch, LV_ALIGN_TOP_RIGHT, -10, 184);
+    lv_obj_set_style_bg_color(s_ble_switch, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_ble_switch, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_ble_switch, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_ble_switch, 2, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_ble_switch, lv_color_white(), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_ble_switch, LV_OPA_30, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_ble_switch, lv_color_white(), LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(s_ble_switch, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_move_foreground(s_ble_switch);
+    lv_obj_add_event_cb(s_ble_switch, ble_toggle_adv_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     BleGattStatus status = {0};
     if (ble_gatt_service_get_status(&status)) {
@@ -341,10 +372,10 @@ void ble_app_set_status(const BleGattStatus *status)
 
     if (s_ble_state_label != NULL) {
         lv_label_set_text_fmt(s_ble_state_label,
-                              "State: %s | ADV: %s\nADV EN: %s | Conn: %s (id=%u)",
+                              "State: %s | BLE: %s\nADV: %s | Conn: %s (id=%u)",
                               status->started ? "ON" : "OFF",
+                              status->ble_enabled ? "ON" : "OFF",
                               status->advertising ? "ON" : "OFF",
-                              status->advertising_enabled ? "ON" : "OFF",
                               status->connected ? "YES" : "NO",
                               (unsigned)status->conn_id);
     }
@@ -369,18 +400,18 @@ void ble_app_set_status(const BleGattStatus *status)
                               status->remote_addr[0] ? status->remote_addr : "--:--:--:--:--:--");
     }
 
-    if (s_adv_toggle_label != NULL) {
-        lv_label_set_text_fmt(s_adv_toggle_label,
-                              "Advertising: %s",
-                              status->advertising_enabled ? "Enabled" : "Disabled");
+    if (s_ble_toggle_label != NULL) {
+        lv_label_set_text_fmt(s_ble_toggle_label,
+                              "BLE: %s",
+                              status->ble_enabled ? "Enabled" : "Disabled");
     }
 
-    if (s_adv_switch != NULL) {
+    if (s_ble_switch != NULL) {
         s_syncing_switch = true;
-        if (status->advertising_enabled) {
-            lv_obj_add_state(s_adv_switch, LV_STATE_CHECKED);
+        if (status->ble_enabled) {
+            lv_obj_add_state(s_ble_switch, LV_STATE_CHECKED);
         } else {
-            lv_obj_clear_state(s_adv_switch, LV_STATE_CHECKED);
+            lv_obj_clear_state(s_ble_switch, LV_STATE_CHECKED);
         }
         s_syncing_switch = false;
     }

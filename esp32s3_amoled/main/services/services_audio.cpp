@@ -8,6 +8,12 @@
 
 static const char *TAG = "AUDIO_SERVICE";
 
+#if (portNUM_PROCESSORS > 1)
+static constexpr BaseType_t AUDIO_TASK_CORE = 1;
+#else
+static constexpr BaseType_t AUDIO_TASK_CORE = 0;
+#endif
+
 extern const uint8_t music_pcm_start[] asm("_binary_canon_pcm_start");
 extern const uint8_t music_pcm_end[]   asm("_binary_canon_pcm_end");
 
@@ -101,13 +107,14 @@ bool audio_service_start(const AudioServiceConfig *cfg) {
 
     s_cfg = *cfg;
 
-    BaseType_t ok = xTaskCreate(
+    BaseType_t ok = xTaskCreatePinnedToCore(
         audio_task,
         "audio_service_task",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,
-        nullptr);
+        nullptr,
+        AUDIO_TASK_CORE);
 
     return ok == pdPASS;
 }

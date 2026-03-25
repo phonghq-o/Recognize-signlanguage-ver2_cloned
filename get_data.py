@@ -3,6 +3,7 @@ from collections import deque
 import json
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 from typing import Deque, Dict, List, Optional
@@ -106,6 +107,8 @@ class BleAppUI:
 		self.connected = False
 		self.sample_index = 0
 		self.max_points = 100
+		self.rx_window_sec = 10.0
+		self.rx_timestamps: Deque[float] = deque()
 
 		self.t_buffer: Deque[int] = deque(maxlen=self.max_points)
 		self.flex_buffers: Dict[str, Deque[float]] = {
@@ -124,6 +127,11 @@ class BleAppUI:
 			"gx": deque(maxlen=self.max_points),
 			"gy": deque(maxlen=self.max_points),
 			"gz": deque(maxlen=self.max_points),
+		}
+		self.y_bounds: Dict[str, List[Optional[float]]] = {
+			"flex": [None, None],
+			"acc": [None, None],
+			"gyro": [None, None],
 		}
 		self.plot_dirty = False
 
@@ -156,6 +164,9 @@ class BleAppUI:
 
 		self.status_var = tk.StringVar(value="Status: Idle")
 		ttk.Label(top, textvariable=self.status_var).grid(row=1, column=0, columnspan=7, sticky="w", pady=(8, 0))
+
+		self.rx_rate_var = tk.StringVar(value="RX(10s): 0 msg | Freq: 0.00 Hz")
+		ttk.Label(top, textvariable=self.rx_rate_var).grid(row=2, column=0, columnspan=7, sticky="w", pady=(4, 0))
 
 		mid = ttk.Frame(self.root, padding=(10, 0, 10, 8))
 		mid.pack(fill=tk.BOTH, expand=True)
@@ -240,12 +251,63 @@ class BleAppUI:
 	def _set_status(self, text: str) -> None:
 		self.status_var.set(f"Status: {text}")
 
+	def _register_rx_message(self) -> None:
+		now = time.monotonic()
+		self.rx_timestamps.append(now)
+		self._prune_rx_window(now)
+		self._update_rx_rate_label()
+
+	def _prune_rx_window(self, now: Optional[float] = None) -> None:
+		if now is None:
+			now = time.monotonic()
+		cutoff = now - self.rx_window_sec
+		while self.rx_timestamps and self.rx_timestamps[0] < cutoff:
+			self.rx_timestamps.popleft()
+
+	def _update_rx_rate_label(self) -> None:
+		count_10s = len(self.rx_timestamps)
+		freq_hz = count_10s / self.rx_window_sec
+		self.rx_rate_var.set(f"RX(10s): {count_10s} msg | Freq: {freq_hz:.2f} Hz")
+
 	@staticmethod
 	def _to_float(value, default: float = 0.0) -> float:
 		try:
 			return float(value)
 		except (TypeError, ValueError):
 			return default
+
+	def _update_y_bounds(self, key: str, values: List[float]) -> None:
+		if not values:
+			return
+
+		bounds = self.y_bounds.get(key)
+		if bounds is None:
+			return
+
+		min_val = min(values)
+		max_val = max(values)
+
+		if bounds[0] is None or min_val < bounds[0]:
+			bounds[0] = min_val
+		if bounds[1] is None or max_val > bounds[1]:
+			bounds[1] = max_val
+
+	def _axis_limits_from_bounds(self, key: str) -> Optional[tuple]:
+		bounds = self.y_bounds.get(key)
+		if bounds is None:
+			return None
+
+		y_min, y_max = bounds
+		if y_min is None or y_max is None:
+			return None
+
+		if y_max <= y_min:
+			pad = 1.0 if y_max == 0.0 else abs(y_max) * 0.05
+			return (y_min - pad, y_max + pad)
+
+		span = y_max - y_min
+		pad = span * 0.05
+		return (y_min - pad, y_max + pad)
 
 	def _append_sample(self, payload: dict) -> None:
 		imu = payload.get("imu", {})
@@ -254,14 +316,20 @@ class BleAppUI:
 		self.sample_index += 1
 		self.t_buffer.append(self.sample_index)
 
-		for key in ("f1", "f2", "f3", "f4", "f5"):
-			self.flex_buffers[key].append(self._to_float(flex.get(key)))
+		flex_vals = [self._to_float(flex.get(key)) for key in ("f1", "f2", "f3", "f4", "f5")]
+		for index, key in enumerate(("f1", "f2", "f3", "f4", "f5")):
+			self.flex_buffers[key].append(flex_vals[index])
+		self._update_y_bounds("flex", flex_vals)
 
-		for key in ("ax", "ay", "az"):
-			self.acc_buffers[key].append(self._to_float(imu.get(key)))
+		acc_vals = [self._to_float(imu.get(key)) for key in ("ax", "ay", "az")]
+		for index, key in enumerate(("ax", "ay", "az")):
+			self.acc_buffers[key].append(acc_vals[index])
+		self._update_y_bounds("acc", acc_vals)
 
-		for key in ("gx", "gy", "gz"):
-			self.gyro_buffers[key].append(self._to_float(imu.get(key)))
+		gyro_vals = [self._to_float(imu.get(key)) for key in ("gx", "gy", "gz")]
+		for index, key in enumerate(("gx", "gy", "gz")):
+			self.gyro_buffers[key].append(gyro_vals[index])
+		self._update_y_bounds("gyro", gyro_vals)
 
 		self.plot_dirty = True
 
@@ -279,10 +347,20 @@ class BleAppUI:
 			x_end = x[-1]
 			x_start = max(0, x_end - self.max_points + 1)
 
-			for axis in (self.ax_flex, self.ax_acc, self.ax_gyro):
-				axis.set_xlim(x_start, x_start + self.max_points - 1)
-				axis.relim()
-				axis.autoscale_view(scalex=False, scaley=True)
+			self.ax_flex.set_xlim(x_start, x_start + self.max_points - 1)
+			self.ax_acc.set_xlim(x_start, x_start + self.max_points - 1)
+			self.ax_gyro.set_xlim(x_start, x_start + self.max_points - 1)
+
+			flex_ylim = self._axis_limits_from_bounds("flex")
+			acc_ylim = self._axis_limits_from_bounds("acc")
+			gyro_ylim = self._axis_limits_from_bounds("gyro")
+
+			if flex_ylim is not None:
+				self.ax_flex.set_ylim(*flex_ylim)
+			if acc_ylim is not None:
+				self.ax_acc.set_ylim(*acc_ylim)
+			if gyro_ylim is not None:
+				self.ax_gyro.set_ylim(*gyro_ylim)
 
 			self.canvas.draw_idle()
 			self.plot_dirty = False
@@ -378,6 +456,9 @@ class BleAppUI:
 			self.root.after(80, lambda: self._wait_future(future, callback))
 
 	def _poll_events(self) -> None:
+		self._prune_rx_window()
+		self._update_rx_rate_label()
+
 		while True:
 			try:
 				event = self.event_queue.get_nowait()
@@ -388,6 +469,7 @@ class BleAppUI:
 			if type_name == "sample":
 				line = event.get("line", "")
 				payload = event.get("payload", {})
+				self._register_rx_message()
 				self._append_log(line)
 				if isinstance(payload, dict):
 					self._append_sample(payload)

@@ -8,6 +8,7 @@ static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
 static lv_obj_t *s_setting_app_icon = NULL;
 static bool s_setting_transitioning = false;
+static lv_timer_t *s_setting_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
 static bool s_close_anim_running = false;
 static int16_t s_icon_x = 12;
@@ -127,7 +128,7 @@ static void setting_sync_rollers_from_rtc(void)
 static void setting_open_event_cb(lv_event_t *e)
 {
     (void)e;
-    if (s_setting_screen == NULL || s_setting_app_icon == NULL || s_setting_transitioning) {
+    if (s_setting_screen == NULL || s_setting_app_icon == NULL || s_setting_transitioning || s_close_anim_running) {
         return;
     }
 
@@ -143,17 +144,30 @@ static void setting_open_event_cb(lv_event_t *e)
     lv_anim_set_exec_cb(&anim_w, setting_icon_anim_set_zoom);
     lv_anim_start(&anim_w);
 
-    lv_timer_t *timer = lv_timer_create_basic();
-    lv_timer_set_repeat_count(timer, 1);
-    lv_timer_set_period(timer, 220);
-    lv_timer_set_cb(timer, setting_open_timer_cb);
+    if (s_setting_open_timer != NULL) {
+        lv_timer_del(s_setting_open_timer);
+        s_setting_open_timer = NULL;
+    }
+
+    s_setting_open_timer = lv_timer_create_basic();
+    lv_timer_set_repeat_count(s_setting_open_timer, 1);
+    lv_timer_set_period(s_setting_open_timer, 220);
+    lv_timer_set_cb(s_setting_open_timer, setting_open_timer_cb);
 }
 
 static void setting_open_timer_cb(lv_timer_t *t)
 {
-    (void)t;
+    if (t == s_setting_open_timer) {
+        s_setting_open_timer = NULL;
+    }
+
     if (s_setting_app_icon != NULL) {
         lv_obj_set_style_transform_zoom(s_setting_app_icon, 256, LV_PART_MAIN);
+    }
+
+    if (s_close_anim_running) {
+        s_setting_transitioning = false;
+        return;
     }
 
     if (s_setting_screen != NULL) {
@@ -278,6 +292,23 @@ static void start_close_to_home_animation(void)
 {
     if (s_home_screen == NULL || s_close_anim_running) {
         return;
+    }
+
+    if (s_setting_transitioning) {
+        s_setting_transitioning = false;
+        if (s_setting_open_timer != NULL) {
+            lv_timer_del(s_setting_open_timer);
+            s_setting_open_timer = NULL;
+        }
+        if (s_setting_app_icon != NULL) {
+            lv_anim_del(s_setting_app_icon, setting_icon_anim_set_zoom);
+            lv_obj_set_style_transform_zoom(s_setting_app_icon, 256, LV_PART_MAIN);
+        }
+    }
+
+    if (s_close_overlay != NULL) {
+        lv_obj_del(s_close_overlay);
+        s_close_overlay = NULL;
     }
 
     s_close_anim_running = true;

@@ -58,6 +58,14 @@ bool hal_i2c_master_init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl, uint32
     return true;
 }
 
+bool hal_i2c_is_initialized(i2c_port_t port) {
+    if (port < 0 || port >= I2C_NUM_MAX) {
+        return false;
+    }
+
+    return s_i2c_bus_state[port].initialized;
+}
+
 bool hal_i2s_std_init(i2s_port_t port,
                       i2s_role_t role,
                       uint32_t sample_rate,

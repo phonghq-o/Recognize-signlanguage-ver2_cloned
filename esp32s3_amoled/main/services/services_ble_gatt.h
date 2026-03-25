@@ -17,6 +17,7 @@ typedef struct BleGattServiceConfig {
 
 typedef struct BleGattStatus {
     bool started;
+    bool ble_enabled;
     bool advertising;
     bool advertising_enabled;
     bool connected;
@@ -32,6 +33,8 @@ typedef struct BleGattStatus {
 bool ble_gatt_service_start(const BleGattServiceConfig *cfg);
 bool ble_gatt_service_is_running();
 bool ble_gatt_service_get_status(BleGattStatus *out_status);
+bool ble_gatt_service_set_enabled(bool enabled);
+bool ble_gatt_service_get_enabled(void);
 bool ble_gatt_service_set_advertising_enabled(bool enabled);
 bool ble_gatt_service_get_advertising_enabled(void);
 void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz);

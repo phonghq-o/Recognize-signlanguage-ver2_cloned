@@ -9,6 +9,8 @@ idf_component_register(SRCS
                     "services/services_flexsensor.cpp"
                     "services/services_audio.cpp"
                     "services/services_ble_gatt.cpp"
+                    "services/services_ai.cpp"
+                    "services/ai_model/qat_lstm_model_32.cc"
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
@@ -17,8 +19,8 @@ idf_component_register(SRCS
                     "app/resource_app.c"
                     "app/setting_app.c"
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
-                    REQUIRES XPowersLib SensorLib nvs_flash bt
-                    PRIV_REQUIRES app_update
+                    REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn
+                    PRIV_REQUIRES app_update esp_psram
                     EMBED_FILES "services/canon.pcm")   
                     
                     

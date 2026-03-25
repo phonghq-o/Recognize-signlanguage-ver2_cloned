@@ -22,6 +22,7 @@
 #include "esp_lcd_touch_ft5x06.h"
 
 #include "esp_io_expander_tca9554.h"
+#include "hal.h"
 #include "log_app.h"
 #include "setting_app.h"
 #include "ble_app.h"
@@ -94,8 +95,14 @@ esp_lcd_touch_handle_t tp = NULL;
 #define EXAMPLE_LVGL_TICK_PERIOD_MS 2
 #define EXAMPLE_LVGL_TASK_MAX_DELAY_MS 500
 #define EXAMPLE_LVGL_TASK_MIN_DELAY_MS 1
-#define EXAMPLE_LVGL_TASK_STACK_SIZE (4 * 1024)
+#define EXAMPLE_LVGL_TASK_STACK_SIZE (10 * 1024)
 #define EXAMPLE_LVGL_TASK_PRIORITY 2
+
+#if (portNUM_PROCESSORS > 1)
+#define EXAMPLE_LVGL_TASK_CORE 1
+#else
+#define EXAMPLE_LVGL_TASK_CORE 0
+#endif
 
 static const sh8601_lcd_init_cmd_t lcd_init_cmds[] = {
     {0x11, (uint8_t[]){0x00}, 0, 120},
@@ -367,7 +374,14 @@ void lcd_service_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
     example_lvgl_unlock();
 }
 
-void lcd_service_set_imu_values(float ax, float ay, float az, float gx, float gy, float gz, bool data_ready)
+void lcd_service_set_imu_values(float ax,
+                                float ay,
+                                float az,
+                                float gx,
+                                float gy,
+                                float gz,
+                                float temperature_c,
+                                bool data_ready)
 {
     if (lvgl_mux == NULL) {
         return;
@@ -377,7 +391,7 @@ void lcd_service_set_imu_values(float ax, float ay, float az, float gx, float gy
         return;
     }
 
-    log_app_set_imu_values(ax, ay, az, gx, gy, gz, data_ready);
+    log_app_set_imu_values(ax, ay, az, gx, gy, gz, temperature_c, data_ready);
 
     example_lvgl_unlock();
 }
@@ -392,21 +406,23 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
     static lv_disp_drv_t disp_drv;
 
     ESP_LOGI(TAG, "Initialize I2C bus");
-    const i2c_config_t i2c_conf = {
-        .mode = I2C_MODE_MASTER,
-        .sda_io_num = EXAMPLE_PIN_NUM_TOUCH_SDA,
-        .sda_pullup_en = GPIO_PULLUP_ENABLE,
-        .scl_io_num = EXAMPLE_PIN_NUM_TOUCH_SCL,
-        .scl_pullup_en = GPIO_PULLUP_ENABLE,
-        .master.clk_speed = 200 * 1000,
-    };
-    ESP_ERROR_CHECK(i2c_param_config(TOUCH_HOST, &i2c_conf));
-    esp_err_t i2c_err = i2c_driver_install(TOUCH_HOST, i2c_conf.mode, 0, 0, 0);
-    if (i2c_err == ESP_ERR_INVALID_STATE || i2c_err == ESP_FAIL) {
-        ESP_LOGW(TAG, "I2C driver already installed, continue");
-    } else if (i2c_err != ESP_OK) {
-        ESP_LOGE(TAG, "I2C driver install failed: %s", esp_err_to_name(i2c_err));
-        return false;
+    if (!hal_i2c_is_initialized(TOUCH_HOST)) {
+        const i2c_config_t i2c_conf = {
+            .mode = I2C_MODE_MASTER,
+            .sda_io_num = EXAMPLE_PIN_NUM_TOUCH_SDA,
+            .sda_pullup_en = GPIO_PULLUP_ENABLE,
+            .scl_io_num = EXAMPLE_PIN_NUM_TOUCH_SCL,
+            .scl_pullup_en = GPIO_PULLUP_ENABLE,
+            .master.clk_speed = 200 * 1000,
+        };
+        ESP_ERROR_CHECK(i2c_param_config(TOUCH_HOST, &i2c_conf));
+        esp_err_t i2c_err = i2c_driver_install(TOUCH_HOST, i2c_conf.mode, 0, 0, 0);
+        if (i2c_err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C driver install failed: %s", esp_err_to_name(i2c_err));
+            return false;
+        }
+    } else {
+        ESP_LOGI(TAG, "I2C already initialized, skip install");
     }
 
     esp_io_expander_handle_t io_expander = NULL;
@@ -543,7 +559,13 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
 
     lvgl_mux = xSemaphoreCreateMutex();
     assert(lvgl_mux);
-    xTaskCreate(example_lvgl_port_task, "LVGL", EXAMPLE_LVGL_TASK_STACK_SIZE, NULL, EXAMPLE_LVGL_TASK_PRIORITY, NULL);
+    xTaskCreatePinnedToCore(example_lvgl_port_task,
+                            "LVGL",
+                            EXAMPLE_LVGL_TASK_STACK_SIZE,
+                            NULL,
+                            EXAMPLE_LVGL_TASK_PRIORITY,
+                            NULL,
+                            EXAMPLE_LVGL_TASK_CORE);
 
     ESP_LOGI(TAG, "Create main screen UI");
     if (example_lvgl_lock(-1))

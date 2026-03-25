@@ -12,6 +12,7 @@ static SensorQMI8658 s_qmi;
 static IMUdata s_acc;
 static IMUdata s_gyr;
 static bool s_initialized = false;
+static constexpr float ACCEL_SCALE_FACTOR = 10.0f;
 
 bool imu_driver_init(const ImuConfig *cfg) {
     if (cfg == nullptr) {
@@ -66,12 +67,13 @@ bool imu_driver_read(ImuSample *out) {
         return false;
     }
 
-    out->ax = s_acc.x;
-    out->ay = s_acc.y;
-    out->az = s_acc.z;
+    out->ax = s_acc.x * ACCEL_SCALE_FACTOR;
+    out->ay = s_acc.y * ACCEL_SCALE_FACTOR;
+    out->az = s_acc.z * ACCEL_SCALE_FACTOR;
     out->gx = s_gyr.x;
     out->gy = s_gyr.y;
     out->gz = s_gyr.z;
+
     out->timestamp = static_cast<uint32_t>(s_qmi.getTimestamp());
     out->temperature_c = s_qmi.getTemperature_C();
 

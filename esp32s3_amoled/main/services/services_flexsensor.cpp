@@ -24,6 +24,7 @@ static uint32_t s_valid_frame_count = 0;
 static uint32_t s_sample_fail_count = 0;
 static volatile bool s_waiting_for_response = false;
 static volatile bool s_response_received = false;
+static constexpr BaseType_t FLEX_TASK_CORE = 0;
 
 static uint16_t crc16_ccitt(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFF;
@@ -264,25 +265,27 @@ bool flex_uart_service_start(const FlexUartServiceConfig *cfg) {
         return false;
     }
 
-    BaseType_t ok = xTaskCreate(
+    BaseType_t ok = xTaskCreatePinnedToCore(
         uart_tx_task,
         "flex_uart_tx",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,
-        nullptr);
+        nullptr,
+        FLEX_TASK_CORE);
 
     if (ok != pdPASS) {
         return false;
     }
 
-    ok = xTaskCreate(
+    ok = xTaskCreatePinnedToCore(
         uart_rx_task,
         "flex_uart_rx",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,
-        nullptr);
+        nullptr,
+        FLEX_TASK_CORE);
 
     return ok == pdPASS;
 }

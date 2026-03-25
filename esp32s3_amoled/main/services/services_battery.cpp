@@ -9,6 +9,12 @@
 
 static const char *TAG = "BAT_SERVICE";
 
+#if (portNUM_PROCESSORS > 1)
+static constexpr BaseType_t BATTERY_TASK_CORE = 1;
+#else
+static constexpr BaseType_t BATTERY_TASK_CORE = 0;
+#endif
+
 static BatteryServiceConfig s_cfg = {};
 
 static void battery_task(void *arg) {
@@ -45,13 +51,14 @@ bool battery_service_start(const BatteryServiceConfig *cfg) {
 
     s_cfg = *cfg;
 
-    BaseType_t ok = xTaskCreate(
+    BaseType_t ok = xTaskCreatePinnedToCore(
         battery_task,
         "battery_service_task",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,
-        nullptr);
+        nullptr,
+        BATTERY_TASK_CORE);
 
     return ok == pdPASS;
 }
