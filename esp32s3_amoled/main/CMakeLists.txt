@@ -17,6 +17,7 @@ idf_component_register(SRCS
                     "app/log_app.c"
                     "app/ble_app.c"
                     "app/resource_app.c"
+                    "app/ai_app.c"
                     "app/setting_app.c"
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
                     REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn

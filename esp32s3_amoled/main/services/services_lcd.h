@@ -28,6 +28,10 @@ void lcd_service_set_imu_values(float ax,
                                 float gz,
                                 float temperature_c,
                                 bool data_ready);
+void lcd_service_set_ai_inference(int sample_id,
+                                  int predicted_label,
+                                  int actual_label,
+                                  int64_t infer_us);
 
 #ifdef __cplusplus
 }

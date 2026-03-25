@@ -16,6 +16,7 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 
 #include "ai_model/dummy_data.h"
+#include "services_lcd.h"
 
 extern const unsigned char lstm_model_int8_tflite[];
 
@@ -183,6 +184,11 @@ static bool run_inference_once()
         if (predicted_label == test_labels[sample_id]) {
             ++correct;
         }
+
+        lcd_service_set_ai_inference(sample_id,
+                                     predicted_label,
+                                     test_labels[sample_id],
+                                     infer_us);
 
         ESP_LOGI(TAG,
                      "sample=%d predicted=%d actual=%d infer=%" PRId64 "us",

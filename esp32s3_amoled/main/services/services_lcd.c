@@ -27,6 +27,7 @@
 #include "setting_app.h"
 #include "ble_app.h"
 #include "resource_app.h"
+#include "ai_app.h"
 
 static const char *TAG = "example";
 static SemaphoreHandle_t lvgl_mux = NULL;
@@ -39,6 +40,7 @@ static lv_obj_t *s_log_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
 static lv_obj_t *s_ble_screen = NULL;
 static lv_obj_t *s_resource_screen = NULL;
+static lv_obj_t *s_ai_screen = NULL;
 static bool s_touch_active = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -234,6 +236,8 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
                     ble_app_request_close();
                 } else if (lv_scr_act() == resource_app_get_screen()) {
                     resource_app_request_close();
+                } else if (lv_scr_act() == ai_app_get_screen()) {
+                    ai_app_request_close();
                 }
             }
         }
@@ -392,6 +396,24 @@ void lcd_service_set_imu_values(float ax,
     }
 
     log_app_set_imu_values(ax, ay, az, gx, gy, gz, temperature_c, data_ready);
+
+    example_lvgl_unlock();
+}
+
+void lcd_service_set_ai_inference(int sample_id,
+                                  int predicted_label,
+                                  int actual_label,
+                                  int64_t infer_us)
+{
+    if (lvgl_mux == NULL) {
+        return;
+    }
+
+    if (!example_lvgl_lock(50)) {
+        return;
+    }
+
+    ai_app_set_inference_log(sample_id, predicted_label, actual_label, infer_us);
 
     example_lvgl_unlock();
 }
@@ -595,6 +617,11 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_bg_opa(s_resource_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_resource_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+        s_ai_screen = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_ai_screen, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s_ai_screen, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_clear_flag(s_ai_screen, LV_OBJ_FLAG_SCROLLABLE);
+
         lv_obj_t *title = lv_label_create(s_home_screen);
         lv_label_set_text(title, "MAIN");
         lv_obj_set_style_text_color(title, lv_color_white(), LV_PART_MAIN);
@@ -629,6 +656,12 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             .screen_h = EXAMPLE_LCD_V_RES,
         };
         resource_app_create(s_home_screen, s_resource_screen, &resource_cfg);
+
+        AiAppConfig ai_cfg = {
+            .screen_w = EXAMPLE_LCD_H_RES,
+            .screen_h = EXAMPLE_LCD_V_RES,
+        };
+        ai_app_create(s_home_screen, s_ai_screen, &ai_cfg);
 
         s_home_time_label = lv_label_create(s_home_screen);
         style_status_label(s_home_time_label);
