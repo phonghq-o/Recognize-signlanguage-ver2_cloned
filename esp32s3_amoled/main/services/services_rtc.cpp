@@ -21,14 +21,14 @@ static void rtc_task(void *arg) {
         if (!rtc_driver_get_time(&rtc_value)) {
             ESP_LOGE(TAG, "Failed to read RTC time");
         } else {
-            ESP_LOGI(TAG,
-                     "RTC: %02u:%02u:%02u %02u/%02u/%04u",
-                     static_cast<unsigned>(rtc_value.hour),
-                     static_cast<unsigned>(rtc_value.minute),
-                     static_cast<unsigned>(rtc_value.second),
-                     static_cast<unsigned>(rtc_value.day),
-                     static_cast<unsigned>(rtc_value.month),
-                     static_cast<unsigned>(rtc_value.year));
+            // ESP_LOGI(TAG,
+            //          "RTC: %02u:%02u:%02u %02u/%02u/%04u",
+            //          static_cast<unsigned>(rtc_value.hour),
+            //          static_cast<unsigned>(rtc_value.minute),
+            //          static_cast<unsigned>(rtc_value.second),
+            //          static_cast<unsigned>(rtc_value.day),
+            //          static_cast<unsigned>(rtc_value.month),
+            //          static_cast<unsigned>(rtc_value.year));
 
             lcd_service_set_time(rtc_value.hour, rtc_value.minute, rtc_value.second);
         }

@@ -8,6 +8,7 @@
 
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
+#include "services_ble_gatt.h"
 
 static const char *TAG = "IMU_SERVICE";
 
@@ -32,6 +33,12 @@ static void imu_task(void *arg) {
                                            sample.gy,
                                            sample.gz,
                                            true);
+                ble_gatt_service_update_imu(sample.ax,
+                                            sample.ay,
+                                            sample.az,
+                                            sample.gx,
+                                            sample.gy,
+                                            sample.gz);
                 ;
                 //ESP_LOGI(TAG, "ACCEL:\t%.5f\t%.5f\t%.5f\tGYRO:\t%.5f\t%.5f\t%.5f", sample.ax, sample.ay, sample.az, sample.gx/10, sample.gy/10, sample.gz/10);
             }

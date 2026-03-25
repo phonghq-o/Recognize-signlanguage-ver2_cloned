@@ -15,6 +15,7 @@
 #include "services_audio.h"
 #include "services_rtc.h"
 #include "services_battery.h"
+#include "services_ble_gatt.h"
 
 extern "C" void app_main() {
     esp_err_t nvs_ret = nvs_flash_init();
@@ -24,6 +25,17 @@ extern "C" void app_main() {
     }
     if (nvs_ret != ESP_OK) {
         ESP_LOGE("APP", "NVS init failed: %s", esp_err_to_name(nvs_ret));
+        vTaskDelete(nullptr);
+    }
+
+    BleGattServiceConfig ble_cfg = {};
+    ble_cfg.device_name = "ESP32S3_AMOLED";
+    ble_cfg.service_uuid = 0x00FF;
+    ble_cfg.characteristic_uuid = 0xFF01;
+    ble_cfg.local_mtu = 247;
+
+    if (!ble_gatt_service_start(&ble_cfg)) {
+        ESP_LOGE("APP", "BLE GATT service start failed");
         vTaskDelete(nullptr);
     }
 
@@ -98,11 +110,11 @@ extern "C" void app_main() {
     }
 
     FlexUartServiceConfig uart_cfg = {};
-    uart_cfg.uart_port = UART_NUM_0;
-    uart_cfg.baud_rate = 115200;
+    uart_cfg.uart_port = UART_NUM_1;
+    uart_cfg.baud_rate = 500000;
     uart_cfg.task_stack_bytes = 4096;
     uart_cfg.task_priority = 3;
-    uart_cfg.interval_ms = 100;
+    uart_cfg.interval_ms = 50;
 
     if (!flex_uart_service_start(&uart_cfg)) {
         ESP_LOGE("APP", "Flex UART service start failed");

@@ -40,6 +40,7 @@ static void close_anim_set_w(void *obj, int32_t value);
 static void close_anim_set_h(void *obj, int32_t value);
 static void close_anim_cleanup(lv_anim_t *a);
 static void start_close_to_home_animation(void);
+static void setting_sync_rollers_from_rtc(void);
 
 static const char *hour_options(void)
 {
@@ -90,12 +91,47 @@ static void setting_icon_anim_set_zoom(void *obj, int32_t value)
     lv_obj_set_style_transform_zoom((lv_obj_t *)obj, (lv_coord_t)value, LV_PART_MAIN);
 }
 
+static void setting_sync_rollers_from_rtc(void)
+{
+    if (s_hour_roller == NULL || s_minute_roller == NULL || s_day_roller == NULL ||
+        s_month_roller == NULL || s_year_roller == NULL) {
+        return;
+    }
+
+    RtcDateTime now = {};
+    if (rtc_driver_get_time(&now)) {
+        lv_roller_set_selected(s_hour_roller, now.hour, LV_ANIM_OFF);
+        lv_roller_set_selected(s_minute_roller, now.minute, LV_ANIM_OFF);
+        if (now.day > 0 && now.day <= 31) {
+            lv_roller_set_selected(s_day_roller, now.day - 1, LV_ANIM_OFF);
+        }
+        if (now.month > 0 && now.month <= 12) {
+            lv_roller_set_selected(s_month_roller, now.month - 1, LV_ANIM_OFF);
+        }
+        if (now.year >= 2000 && now.year <= 2099) {
+            lv_roller_set_selected(s_year_roller, now.year - 2000, LV_ANIM_OFF);
+        }
+    } else {
+        lv_roller_set_selected(s_hour_roller, 0, LV_ANIM_OFF);
+        lv_roller_set_selected(s_minute_roller, 0, LV_ANIM_OFF);
+        lv_roller_set_selected(s_day_roller, 0, LV_ANIM_OFF);
+        lv_roller_set_selected(s_month_roller, 0, LV_ANIM_OFF);
+        lv_roller_set_selected(s_year_roller, 0, LV_ANIM_OFF);
+    }
+
+    if (s_time_label != NULL) {
+        setting_time_timer_cb(NULL);
+    }
+}
+
 static void setting_open_event_cb(lv_event_t *e)
 {
     (void)e;
     if (s_setting_screen == NULL || s_setting_app_icon == NULL || s_setting_transitioning) {
         return;
     }
+
+    setting_sync_rollers_from_rtc();
 
     s_setting_transitioning = true;
 
@@ -109,7 +145,7 @@ static void setting_open_event_cb(lv_event_t *e)
 
     lv_timer_t *timer = lv_timer_create_basic();
     lv_timer_set_repeat_count(timer, 1);
-    lv_timer_set_period(timer, 230);
+    lv_timer_set_period(timer, 220);
     lv_timer_set_cb(timer, setting_open_timer_cb);
 }
 
@@ -407,26 +443,7 @@ bool setting_app_create(lv_obj_t *home_screen, lv_obj_t *setting_screen, const S
     lv_obj_set_width(s_year_roller, w_year);
     lv_obj_set_pos(s_year_roller, x, row_roller_y);
 
-    RtcDateTime now = {};
-    if (rtc_driver_get_time(&now)) {
-        lv_roller_set_selected(s_hour_roller, now.hour, LV_ANIM_OFF);
-        lv_roller_set_selected(s_minute_roller, now.minute, LV_ANIM_OFF);
-        if (now.day > 0 && now.day <= 31) {
-            lv_roller_set_selected(s_day_roller, now.day - 1, LV_ANIM_OFF);
-        }
-        if (now.month > 0 && now.month <= 12) {
-            lv_roller_set_selected(s_month_roller, now.month - 1, LV_ANIM_OFF);
-        }
-        if (now.year >= 2000 && now.year <= 2099) {
-            lv_roller_set_selected(s_year_roller, now.year - 2000, LV_ANIM_OFF);
-        }
-    } else {
-        lv_roller_set_selected(s_hour_roller, 0, LV_ANIM_OFF);
-        lv_roller_set_selected(s_minute_roller, 0, LV_ANIM_OFF);
-        lv_roller_set_selected(s_day_roller, 0, LV_ANIM_OFF);
-        lv_roller_set_selected(s_month_roller, 0, LV_ANIM_OFF);
-        lv_roller_set_selected(s_year_roller, 0, LV_ANIM_OFF);
-    }
+    setting_sync_rollers_from_rtc();
 
     s_save_btn = lv_btn_create(s_setting_screen);
     lv_obj_set_size(s_save_btn, 100, 40);

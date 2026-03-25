@@ -28,7 +28,8 @@ static void battery_task(void *arg) {
         } else if (percent < 0) {
             ESP_LOGI(TAG, "Battery not connected");
         } else {
-            ESP_LOGI(TAG, "Battery: %d%% (%u mV)", percent, static_cast<unsigned>(batt_mv));
+            //ESP_LOGI(TAG, "Battery: %d%% (%u mV)", percent, static_cast<unsigned>(batt_mv));
+            ;
         }
 
         lcd_service_set_battery_percent(percent);

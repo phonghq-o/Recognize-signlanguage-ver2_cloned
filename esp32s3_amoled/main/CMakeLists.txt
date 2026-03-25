@@ -8,13 +8,17 @@ idf_component_register(SRCS
                     "services/services_imu.cpp"
                     "services/services_flexsensor.cpp"
                     "services/services_audio.cpp"
+                    "services/services_ble_gatt.cpp"
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
                     "app/log_app.c"
+                    "app/ble_app.c"
+                    "app/resource_app.c"
                     "app/setting_app.c"
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
-                    REQUIRES XPowersLib SensorLib nvs_flash
+                    REQUIRES XPowersLib SensorLib nvs_flash bt
+                    PRIV_REQUIRES app_update
                     EMBED_FILES "services/canon.pcm")   
                     
                     

@@ -8,11 +8,22 @@
 #include "esp_log.h"
 #include "hal.h"
 #include "services_lcd.h"
+#include "services_ble_gatt.h"
 
 static const char *TAG = "FLEX_SENSOR";
 
+static constexpr uart_port_t FLEX_UART_PORT = UART_NUM_1;
+static constexpr int FLEX_UART_TX_PIN = 42;
+static constexpr int FLEX_UART_RX_PIN = 41;
+
 static FlexUartServiceConfig s_cfg = {};
 static uint16_t s_values[FLEX_SENSOR_COUNT] = {};
+
+static uint32_t s_request_sent_count = 0;
+static uint32_t s_valid_frame_count = 0;
+static uint32_t s_sample_fail_count = 0;
+static volatile bool s_waiting_for_response = false;
+static volatile bool s_response_received = false;
 
 static uint16_t crc16_ccitt(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFF;
@@ -31,17 +42,100 @@ static uint16_t crc16_ccitt(const uint8_t *data, size_t len) {
 
 static bool uart_init() {
     HalUartConfig cfg = {};
-    cfg.port = s_cfg.uart_port;
+    cfg.port = FLEX_UART_PORT;
     cfg.baud_rate = s_cfg.baud_rate;
 
-    return hal_uart_init(&cfg);
+    s_cfg.uart_port = FLEX_UART_PORT;
+
+    if (!hal_uart_init(&cfg)) {
+        return false;
+    }
+
+    if (uart_set_pin(FLEX_UART_PORT,
+                     FLEX_UART_TX_PIN,
+                     FLEX_UART_RX_PIN,
+                     UART_PIN_NO_CHANGE,
+                     UART_PIN_NO_CHANGE) != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to set UART pins: TX=%d RX=%d", FLEX_UART_TX_PIN, FLEX_UART_RX_PIN);
+        return false;
+    }
+
+    ESP_LOGI(TAG, "UART configured: port=%d, TX=%d, RX=%d", (int)FLEX_UART_PORT, FLEX_UART_TX_PIN, FLEX_UART_RX_PIN);
+    return true;
 }
 
 
-static void uart_task(void *arg) {
+static void uart_tx_task(void *arg) {
     (void)arg;
 
     const uint8_t req_frame[5] = {0xAA, 0x55, 0x01, 0x55, 0xAA};
+
+    const TickType_t req_interval = pdMS_TO_TICKS(s_cfg.interval_ms);
+    const TickType_t resp_timeout = pdMS_TO_TICKS(5);
+    const TickType_t stats_interval = pdMS_TO_TICKS(100);
+    TickType_t last_req_tick = xTaskGetTickCount();
+    TickType_t last_sample_tick = last_req_tick;
+    TickType_t last_stats_tick = last_req_tick;
+    uint8_t req_retry_count = 0;
+    uint8_t logout_time = 0;
+    ESP_LOGI(TAG, "uart_tx_task started");
+    while (true) {
+        TickType_t now = xTaskGetTickCount();
+       
+        if (!s_waiting_for_response && (now - last_sample_tick) >= req_interval) {
+            hal_uart_write(s_cfg.uart_port, req_frame, sizeof(req_frame));
+            s_request_sent_count++;
+            last_req_tick = now;
+            last_sample_tick = now;
+            s_waiting_for_response = true;
+            s_response_received = false;
+            req_retry_count = 0;
+        }
+
+        if (s_waiting_for_response && s_response_received) {
+            s_waiting_for_response = false;
+            req_retry_count = 0;
+        }
+
+        if (s_waiting_for_response && (now - last_req_tick) > resp_timeout) {
+            if (req_retry_count == 0) {
+                hal_uart_write(s_cfg.uart_port, req_frame, sizeof(req_frame));
+                last_req_tick = now;
+                req_retry_count = 1;
+            } else {
+                s_waiting_for_response = false;
+                s_response_received = false;
+                req_retry_count = 0;
+                s_sample_fail_count++;
+            }
+        }
+
+        if ((now - last_stats_tick) >= stats_interval) {
+            float frame_per_request_rate = 0.0f;
+            if (s_request_sent_count > 0) {
+                frame_per_request_rate = (100.0f * static_cast<float>(s_valid_frame_count)) /
+                                         static_cast<float>(s_request_sent_count);
+            }
+            logout_time++;
+            if(logout_time >= 100) {
+               ESP_LOGI(TAG,
+                    "UART stability: req_sent=%" PRIu32 ", rx_frames=%" PRIu32 ", frame_per_req=%.1f%%",
+                    s_request_sent_count,
+                    s_valid_frame_count,
+                    frame_per_request_rate);
+                    logout_time = 0;
+            }
+            lcd_service_set_flex_uart_stats(s_request_sent_count, s_valid_frame_count);
+            last_stats_tick = now;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+
+static void uart_rx_task(void *arg) {
+    (void)arg;
+
     const size_t payload_len = 10;
     const size_t crc_len = 2;
     uint16_t values[5] = {};
@@ -50,11 +144,8 @@ static void uart_task(void *arg) {
     size_t payload_index = 0;
     size_t crc_index = 0;
 
-    const TickType_t req_interval = pdMS_TO_TICKS(s_cfg.interval_ms);
-    const TickType_t resp_timeout = pdMS_TO_TICKS(30);
-    TickType_t last_req_tick = xTaskGetTickCount();
+    const TickType_t resp_timeout = pdMS_TO_TICKS(5);
     TickType_t last_rx_tick = 0;
-    bool waiting_for_response = false;
 
     enum ParseState {
         WAIT_START_0,
@@ -67,28 +158,15 @@ static void uart_task(void *arg) {
 
     ParseState state = WAIT_START_0;
 
-    ESP_LOGI(TAG, "uart_task started, reading stream...");
+    ESP_LOGI(TAG, "uart_rx_task started");
     while (true) {
-        TickType_t now = xTaskGetTickCount();
-        if ((now - last_req_tick) >= req_interval) {
-            hal_uart_write(s_cfg.uart_port, req_frame, sizeof(req_frame));
-            last_req_tick = now;
-            waiting_for_response = true;
-        }
-
-        if (waiting_for_response && (now - last_req_tick) > resp_timeout) {
-            state = WAIT_START_0;
-            payload_index = 0;
-            crc_index = 0;
-            waiting_for_response = false;
-        }
-
         uint8_t rx_buf[32] = {};
         int len = hal_uart_read(s_cfg.uart_port, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(5));
         if (len <= 0) {
             continue;
         }
 
+        TickType_t now = xTaskGetTickCount();
         for (int i = 0; i < len; ++i) {
             uint8_t rx_byte = rx_buf[i];
 
@@ -161,7 +239,9 @@ static void uart_task(void *arg) {
                     }
                     memcpy(s_values, values, sizeof(values));
                     lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
-                    waiting_for_response = false;
+                    ble_gatt_service_update_flex(values, FLEX_SENSOR_COUNT);
+                    s_valid_frame_count++;
+                    s_response_received = true;
                 }
                 state = WAIT_START_0;
                 break;
@@ -185,8 +265,20 @@ bool flex_uart_service_start(const FlexUartServiceConfig *cfg) {
     }
 
     BaseType_t ok = xTaskCreate(
-        uart_task,
-        "flex_uart_task",
+        uart_tx_task,
+        "flex_uart_tx",
+        s_cfg.task_stack_bytes,
+        nullptr,
+        s_cfg.task_priority,
+        nullptr);
+
+    if (ok != pdPASS) {
+        return false;
+    }
+
+    ok = xTaskCreate(
+        uart_rx_task,
+        "flex_uart_rx",
         s_cfg.task_stack_bytes,
         nullptr,
         s_cfg.task_priority,

@@ -24,6 +24,8 @@
 #include "esp_io_expander_tca9554.h"
 #include "log_app.h"
 #include "setting_app.h"
+#include "ble_app.h"
+#include "resource_app.h"
 
 static const char *TAG = "example";
 static SemaphoreHandle_t lvgl_mux = NULL;
@@ -34,6 +36,8 @@ static lv_obj_t *s_log_time_label = NULL;
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_log_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
+static lv_obj_t *s_ble_screen = NULL;
+static lv_obj_t *s_resource_screen = NULL;
 static bool s_touch_active = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -219,6 +223,10 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
                 } else if (lv_scr_act() == setting_app_get_screen()) {
                     setting_app_block_save(300);
                     setting_app_request_close();
+                } else if (lv_scr_act() == ble_app_get_screen()) {
+                    ble_app_request_close();
+                } else if (lv_scr_act() == resource_app_get_screen()) {
+                    resource_app_request_close();
                 }
             }
         }
@@ -340,6 +348,21 @@ void lcd_service_set_flex_values(const uint16_t *values, size_t count)
     }
 
     log_app_set_flex_values(values, count);
+
+    example_lvgl_unlock();
+}
+
+void lcd_service_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
+{
+    if (lvgl_mux == NULL) {
+        return;
+    }
+
+    if (!example_lvgl_lock(50)) {
+        return;
+    }
+
+    log_app_set_flex_uart_stats(req_sent, rx_frames);
 
     example_lvgl_unlock();
 }
@@ -474,11 +497,20 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
 
     ESP_LOGI(TAG, "Initialize LVGL library");
     lv_init();
-    lv_color_t *buf1 = heap_caps_malloc(EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT * sizeof(lv_color_t), MALLOC_CAP_DMA);
-    assert(buf1);
-    lv_color_t *buf2 = heap_caps_malloc(EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT * sizeof(lv_color_t), MALLOC_CAP_DMA);
-    assert(buf2);
-    lv_disp_draw_buf_init(&disp_buf, buf1, buf2, EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT);
+    size_t draw_buf_pixels = EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT;
+    size_t draw_buf_bytes = draw_buf_pixels * sizeof(lv_color_t);
+    lv_color_t *buf1 = heap_caps_malloc(draw_buf_bytes, MALLOC_CAP_DMA);
+    if (buf1 == NULL) {
+        ESP_LOGE(TAG, "LVGL buf1 allocation failed (%u bytes)", (unsigned int)draw_buf_bytes);
+        return false;
+    }
+
+    lv_color_t *buf2 = heap_caps_malloc(draw_buf_bytes, MALLOC_CAP_DMA);
+    if (buf2 == NULL) {
+        ESP_LOGW(TAG, "LVGL buf2 allocation failed (%u bytes), fallback to single buffer mode", (unsigned int)draw_buf_bytes);
+    }
+
+    lv_disp_draw_buf_init(&disp_buf, buf1, buf2, draw_buf_pixels);
 
     ESP_LOGI(TAG, "Register display driver to LVGL");
     lv_disp_drv_init(&disp_drv);
@@ -531,6 +563,16 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_bg_opa(s_setting_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_setting_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+        s_ble_screen = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_ble_screen, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s_ble_screen, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_clear_flag(s_ble_screen, LV_OBJ_FLAG_SCROLLABLE);
+
+        s_resource_screen = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_resource_screen, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s_resource_screen, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_clear_flag(s_resource_screen, LV_OBJ_FLAG_SCROLLABLE);
+
         lv_obj_t *title = lv_label_create(s_home_screen);
         lv_label_set_text(title, "MAIN");
         lv_obj_set_style_text_color(title, lv_color_white(), LV_PART_MAIN);
@@ -553,6 +595,18 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             .screen_h = EXAMPLE_LCD_V_RES,
         };
         setting_app_create(s_home_screen, s_setting_screen, &setting_cfg);
+
+        BleAppConfig ble_cfg = {
+            .screen_w = EXAMPLE_LCD_H_RES,
+            .screen_h = EXAMPLE_LCD_V_RES,
+        };
+        ble_app_create(s_home_screen, s_ble_screen, &ble_cfg);
+
+        ResourceAppConfig resource_cfg = {
+            .screen_w = EXAMPLE_LCD_H_RES,
+            .screen_h = EXAMPLE_LCD_V_RES,
+        };
+        resource_app_create(s_home_screen, s_resource_screen, &resource_cfg);
 
         s_home_time_label = lv_label_create(s_home_screen);
         style_status_label(s_home_time_label);

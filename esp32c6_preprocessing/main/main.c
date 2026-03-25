@@ -22,7 +22,7 @@ const static char *TAG = "ADC_APP";
 #define ADC_CHANNEL_COUNT           5
 
 #define UART_PORT_NUM               UART_NUM_0
-#define UART_BAUD_RATE              115200
+#define UART_BAUD_RATE              500000
 #define UART_TX_BUF_SIZE            256
 #define UART_RX_BUF_SIZE            256
 
