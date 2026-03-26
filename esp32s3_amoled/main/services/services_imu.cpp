@@ -101,7 +101,7 @@ static YawPitchRoll compute_yaw_pitch_roll(float ax, float ay, float az, float g
 // Calibration function (blocking, gọi khi khởi động service)
 static void calibrate_gyro() {
     const int CALIB_SAMPLES = 200;
-    const float GYRO_NOISE_THRESH = 10.0f;
+    const float GYRO_NOISE_THRESH = 20.0f;
     int samples = 0;
     float sum_x = 0, sum_y = 0, sum_z = 0;
     float min_x = FLT_MAX, min_y = FLT_MAX, min_z = FLT_MAX;
