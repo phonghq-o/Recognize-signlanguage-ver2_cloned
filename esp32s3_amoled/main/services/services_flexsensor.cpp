@@ -119,11 +119,11 @@ static void uart_tx_task(void *arg) {
             }
             logout_time++;
             if(logout_time >= 100) {
-            //    ESP_LOGI(TAG,
-            //         "UART stability: req_sent=%" PRIu32 ", rx_frames=%" PRIu32 ", frame_per_req=%.1f%%",
-            //         s_request_sent_count,
-            //         s_valid_frame_count,
-            //         frame_per_request_rate);
+               ESP_LOGI(TAG,
+                    "UART stability: req_sent=%" PRIu32 ", rx_frames=%" PRIu32 ", frame_per_req=%.1f%%",
+                    s_request_sent_count,
+                    s_valid_frame_count,
+                    frame_per_request_rate);
                     logout_time = 0;
             }
             lcd_service_set_flex_uart_stats(s_request_sent_count, s_valid_frame_count);

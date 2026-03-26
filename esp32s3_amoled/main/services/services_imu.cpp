@@ -188,8 +188,8 @@ static void imu_task(void *arg) {
                 last_time_us = current_time_us;
                 // Cập nhật dịch vụ LCD và BLE
                 YawPitchRoll ypr = compute_yaw_pitch_roll(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, dt);
-                ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
-                         ypr.yaw, ypr.pitch, ypr.roll);
+                // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
+                //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
                 ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz);
                 ble_gatt_service_update_ypr(ypr.yaw, ypr.pitch, ypr.roll);

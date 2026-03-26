@@ -84,15 +84,15 @@ static void audio_task(void *arg) {
             uint32_t elapsed_ms = (uint32_t)(elapsed_ticks * portTICK_PERIOD_MS);
             uint32_t rate_bps = (elapsed_ms > 0) ? (bytes_in_report_window * 1000U / elapsed_ms) : 0;
 
-            // ESP_LOGI(TAG,
-            //          "I2S process: chunk=%u offset=%u/%u rate=%u B/s preloaded=%u write_calls=%u write_fail=%u",
-            //          (unsigned)chunk_count,
-            //          (unsigned)stream_offset,
-            //          (unsigned)pcm_total_size,
-            //          (unsigned)rate_bps,
-            //          (unsigned)stats.preload_bytes,
-            //          (unsigned)stats.total_write_calls,
-            //          (unsigned)stats.total_write_failures);
+            ESP_LOGI(TAG,
+                     "I2S process: chunk=%u offset=%u/%u rate=%u B/s preloaded=%u write_calls=%u write_fail=%u",
+                     (unsigned)chunk_count,
+                     (unsigned)stream_offset,
+                     (unsigned)pcm_total_size,
+                     (unsigned)rate_bps,
+                     (unsigned)stats.preload_bytes,
+                     (unsigned)stats.total_write_calls,
+                     (unsigned)stats.total_write_failures);
 
             bytes_in_report_window = 0;
             last_report_tick = now_tick;
