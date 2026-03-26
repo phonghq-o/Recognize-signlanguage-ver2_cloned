@@ -1,11 +1,14 @@
-#include "services_imu.h"
+#include <math.h>
 
+#include <cfloat>
+#include <cmath>
 #include <inttypes.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 
+#include "services_imu.h"
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
@@ -13,40 +16,188 @@
 static const char *TAG = "IMU_SERVICE";
 static constexpr BaseType_t IMU_TASK_CORE = 0;
 
+// 1. CHUYỂN CLASS ĐỊNH NGHĨA LÊN TRƯỚC KHI KHỞI TẠO BIẾN
+class KalmanFilter1D {
+private:
+    float R; // Nhiễu đo lường
+    float Q; // Nhiễu hệ thống
+    float P; // Sai số ước lượng
+    float P_init; // Lưu lại P ban đầu để dùng khi reset
+    float X; // Giá trị ước lượng hiện tại
+    bool initialized;
+
+public:
+    KalmanFilter1D(float r_measure, float q_process, float p_init = 3.0f) {
+        this->R = r_measure;
+        this->Q = q_process;
+        this->P_init = p_init;
+        this->P = p_init;
+        this->initialized = false;
+    }
+
+    void reset() {
+        this->initialized = false;
+        this->P = this->P_init;
+    }
+
+    float update(float measurement) {
+        if (!initialized) {
+            X = measurement;
+            initialized = true;
+            return X;
+        }
+        
+        P = P + Q;
+        float K = P / (P + R); 
+        X = X + K * (measurement - X); 
+        P = (1.0f - K) * P; 
+
+        return X;
+    }
+};
+
+
+
+// 2. CHUẨN HÓA VÀ GỘP KHAI BÁO BIẾN KALMAN
+float R_ACC = 0.3f;    float Q_ACC = 0.1f;
+float R_GYRO = 0.3f;   float Q_GYRO = 0.1f;
+
+static KalmanFilter1D kf_ax(R_ACC, Q_ACC);
+static KalmanFilter1D kf_ay(R_ACC, Q_ACC);
+static KalmanFilter1D kf_az(R_ACC, Q_ACC);
+
+static KalmanFilter1D kf_gx(R_GYRO, Q_GYRO);
+static KalmanFilter1D kf_gy(R_GYRO, Q_GYRO);
+static KalmanFilter1D kf_gz(R_GYRO, Q_GYRO);
+
+static float gyro_offset_x = 0.0f, gyro_offset_y = 0.0f, gyro_offset_z = 0.0f;
+static bool gyro_calibrated = false;
+
+struct YawPitchRoll {
+    float yaw;
+    float pitch;
+    float roll;
+};
+
+// Hàm tính toán Yaw-Pitch-Roll từ accel và gyro (6 trục)
+// dt: thời gian giữa 2 lần gọi (giây)
+static YawPitchRoll compute_yaw_pitch_roll(float ax, float ay, float az, float gx, float gy, float gz, float dt) {
+    static float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+    // Tính pitch, roll từ accel (đơn giản, không bù nhiễu)
+    float pitch_acc = atan2f(-ax, sqrtf(ay * ay + az * az)) * 180.0f / M_PI;
+    float roll_acc  = atan2f(ay, az) * 180.0f / M_PI;
+    // Tích phân gyro cho yaw
+    yaw += gz * dt;
+    // Kết hợp gyro/accel cho pitch, roll (complementary filter)
+    const float alpha = 0.02f;
+    pitch = alpha * (pitch + gy * dt) + (1.0f - alpha) * pitch_acc;
+    roll  = alpha * (roll  + gx * dt) + (1.0f - alpha) * roll_acc;
+    // Đảm bảo yaw trong [-180, 180]
+    // if (yaw > 180.0f) yaw -= 360.0f;
+    // if (yaw < -180.0f) yaw += 360.0f;
+    return {yaw, pitch, roll};
+}
+
+// Calibration function (blocking, gọi khi khởi động service)
+static void calibrate_gyro() {
+    const int CALIB_SAMPLES = 200;
+    const float GYRO_NOISE_THRESH = 10.0f;
+    int samples = 0;
+    float sum_x = 0, sum_y = 0, sum_z = 0;
+    float min_x = FLT_MAX, min_y = FLT_MAX, min_z = FLT_MAX;
+    float max_x = -FLT_MAX, max_y = -FLT_MAX, max_z = -FLT_MAX;
+    
+    kf_gx.reset(); kf_gy.reset(); kf_gz.reset();
+    ESP_LOGI(TAG, "Calibrating Gyro (service)...");
+    
+    while (samples < CALIB_SAMPLES) {
+        ImuSample s{};
+        if (imu_driver_read(&s) && s.data_ready) {
+            float fx = kf_gx.update(s.gx);
+            float fy = kf_gy.update(s.gy);
+            float fz = kf_gz.update(s.gz);
+            
+            if (fx > max_x) max_x = fx; 
+            if (fx < min_x) min_x = fx;
+            if (fy > max_y) max_y = fy;
+            if (fy < min_y) min_y = fy;
+            if (fz > max_z) max_z = fz; 
+            if (fz < min_z) min_z = fz;
+            
+            if ((max_x - min_x) > GYRO_NOISE_THRESH || 
+                (max_y - min_y) > GYRO_NOISE_THRESH || 
+                (max_z - min_z) > GYRO_NOISE_THRESH) {
+                
+                samples = 0; sum_x = 0; sum_y = 0; sum_z = 0;
+                min_x = FLT_MAX; min_y = FLT_MAX; min_z = FLT_MAX;
+                max_x = -FLT_MAX; max_y = -FLT_MAX; max_z = -FLT_MAX;
+                
+                kf_gx.reset(); kf_gy.reset(); kf_gz.reset();
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                ESP_LOGW(TAG, "IMU CALIB: Movement detected, restarting...");
+                continue;
+            }
+            sum_x += fx; sum_y += fy; sum_z += fz; samples++;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    
+    gyro_offset_x = sum_x / CALIB_SAMPLES;
+    gyro_offset_y = sum_y / CALIB_SAMPLES;
+    gyro_offset_z = sum_z / CALIB_SAMPLES;
+    gyro_calibrated = true;
+    
+    ESP_LOGI(TAG, "IMU CALIB: Done. Offset: %.3f %.3f %.3f", gyro_offset_x, gyro_offset_y, gyro_offset_z);
+}
+
 static ImuServiceConfig s_cfg = {};
 
 static void imu_task(void *arg) {
     (void)arg;
 
+    // Tiến hành calib trước khi vào vòng lặp chính
+    if (!gyro_calibrated) calibrate_gyro();
+
     ImuSample sample = {};
     const TickType_t delay_ticks = pdMS_TO_TICKS(s_cfg.interval_ms);
     TickType_t last_wake_tick = xTaskGetTickCount();
-
+    TickType_t last_time_us = last_wake_tick;
     while (true) {
         if (imu_driver_read(&sample)) {
             if (!sample.data_ready) {
                 ESP_LOGW(TAG, "Data not ready yet");
                 lcd_service_set_imu_values(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
             } else {
-                lcd_service_set_imu_values(sample.ax,
-                                           sample.ay,
-                                           sample.az,
-                                           sample.gx,
-                                           sample.gy,
-                                           sample.gz,
-                                           sample.temperature_c,
-                                           true);
-                ble_gatt_service_update_imu(sample.ax,
-                                            sample.ay,
-                                            sample.az,
-                                            sample.gx,
-                                            sample.gy,
-                                            sample.gz);
+                // Áp dụng Kalman cho accel
+                float f_ax = kf_ax.update(sample.ax);
+                float f_ay = kf_ay.update(sample.ay);
+                float f_az = kf_az.update(sample.az);
+                
+                // Áp dụng Kalman và bù offset cho gyro
+                float f_gx = kf_gx.update(sample.gx - gyro_offset_x) ;
+                float f_gy = kf_gy.update(sample.gy - gyro_offset_y);
+                float f_gz = kf_gz.update(sample.gz - gyro_offset_z);
+                
+                // Deadband cho gyro
+                if (std::abs(f_gx) < 3.0f) f_gx = 0.0f;
+                if (std::abs(f_gy) < 3.0f) f_gy = 0.0f;
+                if (std::abs(f_gz) < 3.0f) f_gz = 0.0f;
+
+                int64_t current_time_us = xTaskGetTickCount();
+                float dt = (float)(current_time_us - last_time_us) / 1000.0f;
+                last_time_us = current_time_us;
+                // Cập nhật dịch vụ LCD và BLE
+                YawPitchRoll ypr = compute_yaw_pitch_roll(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, dt);
+                ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
+                         ypr.yaw, ypr.pitch, ypr.roll);
+                lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
+                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz);
+                ble_gatt_service_update_ypr(ypr.yaw, ypr.pitch, ypr.roll);
             }
         } else {
             ESP_LOGE(TAG, "Failed to read IMU data");
         }
-
+        // Giữ tần số lấy mẫu ổn định
         vTaskDelayUntil(&last_wake_tick, delay_ticks);
     }
 }

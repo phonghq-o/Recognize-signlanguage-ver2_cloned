@@ -332,7 +332,7 @@ static void start_close_to_home_animation(void)
     lv_anim_init(&anim_x);
     lv_anim_set_var(&anim_x, s_close_overlay);
     lv_anim_set_values(&anim_x, 0, target_x);
-    lv_anim_set_time(&anim_x, 220);
+    lv_anim_set_time(&anim_x, 100);
     lv_anim_set_exec_cb(&anim_x, close_anim_set_x);
     lv_anim_start(&anim_x);
 
@@ -340,7 +340,7 @@ static void start_close_to_home_animation(void)
     lv_anim_init(&anim_y);
     lv_anim_set_var(&anim_y, s_close_overlay);
     lv_anim_set_values(&anim_y, 0, target_y);
-    lv_anim_set_time(&anim_y, 220);
+    lv_anim_set_time(&anim_y, 100);
     lv_anim_set_exec_cb(&anim_y, close_anim_set_y);
     lv_anim_start(&anim_y);
 
@@ -348,7 +348,7 @@ static void start_close_to_home_animation(void)
     lv_anim_init(&anim_w);
     lv_anim_set_var(&anim_w, s_close_overlay);
     lv_anim_set_values(&anim_w, s_screen_w, target_w);
-    lv_anim_set_time(&anim_w, 220);
+    lv_anim_set_time(&anim_w, 100);
     lv_anim_set_exec_cb(&anim_w, close_anim_set_w);
     lv_anim_start(&anim_w);
 
@@ -356,7 +356,7 @@ static void start_close_to_home_animation(void)
     lv_anim_init(&anim_h);
     lv_anim_set_var(&anim_h, s_close_overlay);
     lv_anim_set_values(&anim_h, s_screen_h, target_h);
-    lv_anim_set_time(&anim_h, 220);
+    lv_anim_set_time(&anim_h, 100);
     lv_anim_set_exec_cb(&anim_h, close_anim_set_h);
     lv_anim_set_deleted_cb(&anim_h, close_anim_cleanup);
     lv_anim_start(&anim_h);
@@ -403,7 +403,7 @@ static void open_log_app_event_cb(lv_event_t *e)
     lv_anim_init(&anim_w);
     lv_anim_set_var(&anim_w, s_log_app_icon);
     lv_anim_set_values(&anim_w, 256, 360);
-    lv_anim_set_time(&anim_w, 220);
+    lv_anim_set_time(&anim_w, 100);
     lv_anim_set_exec_cb(&anim_w, log_icon_anim_set_zoom);
     lv_anim_start(&anim_w);
 
@@ -414,7 +414,7 @@ static void open_log_app_event_cb(lv_event_t *e)
 
     s_log_open_timer = lv_timer_create_basic();
     lv_timer_set_repeat_count(s_log_open_timer, 1);
-    lv_timer_set_period(s_log_open_timer, 220);
+    lv_timer_set_period(s_log_open_timer, 100);
     lv_timer_set_cb(s_log_open_timer, log_app_open_timer_cb);
 }
 

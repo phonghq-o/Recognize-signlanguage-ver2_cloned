@@ -32,14 +32,14 @@ bool imu_driver_init(const ImuConfig *cfg) {
     ESP_LOGI(TAG, "Device ID: %x", s_qmi.getChipID());
 
     s_qmi.configAccelerometer(
-        SensorQMI8658::ACC_RANGE_4G,
+        SensorQMI8658::ACC_RANGE_16G,
         SensorQMI8658::ACC_ODR_1000Hz,
         SensorQMI8658::LPF_MODE_0,
         true);
 
     s_qmi.configGyroscope(
-        SensorQMI8658::GYR_RANGE_64DPS,
-        SensorQMI8658::GYR_ODR_896_8Hz,
+        SensorQMI8658::GYR_RANGE_1024DPS,
+        SensorQMI8658::GYR_ODR_7174_4Hz,
         SensorQMI8658::LPF_MODE_3,
         true);
 

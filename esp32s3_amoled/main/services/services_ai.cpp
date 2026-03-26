@@ -190,12 +190,12 @@ static bool run_inference_once()
                                      test_labels[sample_id],
                                      infer_us);
 
-        ESP_LOGI(TAG,
-                     "sample=%d predicted=%d actual=%d infer=%" PRId64 "us",
-                     sample_id,
-                     predicted_label,
-                     test_labels[sample_id],
-                     infer_us);
+        // ESP_LOGI(TAG,
+        //              "sample=%d predicted=%d actual=%d infer=%" PRId64 "us",
+        //              sample_id,
+        //              predicted_label,
+        //              test_labels[sample_id],
+        //              infer_us);
         vTaskDelay(pdMS_TO_TICKS(10));  // Small delay to allow other tasks to run
     }
     ++s_inference_count;

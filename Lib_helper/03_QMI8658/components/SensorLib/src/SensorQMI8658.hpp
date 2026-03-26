@@ -413,6 +413,7 @@ public:
         selfTest ? setRegisterBit(QMI8658_REG_CTRL3, 7) : clrRegisterBit(QMI8658_REG_CTRL3, 7);
 
 
+        //writeCommand(CTRL_CMD_ON_DEMAND_CALIBRATION);
         if (en) {
             enableGyroscope();
         }

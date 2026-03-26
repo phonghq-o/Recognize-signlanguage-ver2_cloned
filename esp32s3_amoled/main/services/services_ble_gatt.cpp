@@ -77,6 +77,7 @@ static int64_t s_timestamp_ms = 0;
 static int64_t s_last_notify_ms = 0;
 static float s_imu_values[6] = {0};
 static uint16_t s_flex_values[5] = {0};
+static float s_ypr_values[3] = {0};
 
 static size_t build_sensor_json(char *out, size_t out_size) {
     if (out == nullptr || out_size == 0) {
@@ -85,7 +86,7 @@ static size_t build_sensor_json(char *out, size_t out_size) {
 
     int written = snprintf(out,
                            out_size,
-                           "{\"timestamp\":%lld,\"imu\":{\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gx\":%.3f,\"gy\":%.3f,\"gz\":%.3f},\"flex\":{\"f1\":%u,\"f2\":%u,\"f3\":%u,\"f4\":%u,\"f5\":%u}}",
+                           "{\"timestamp\":%lld,\"imu\":{\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gx\":%.3f,\"gy\":%.3f,\"gz\":%.3f},\"ypr\":{\"yaw\":%.3f,\"pitch\":%.3f,\"roll\":%.3f},\"flex\":{\"f1\":%u,\"f2\":%u,\"f3\":%u,\"f4\":%u,\"f5\":%u}}",
                            static_cast<long long>(s_timestamp_ms),
                            static_cast<double>(s_imu_values[0]),
                            static_cast<double>(s_imu_values[1]),
@@ -93,6 +94,9 @@ static size_t build_sensor_json(char *out, size_t out_size) {
                            static_cast<double>(s_imu_values[3]),
                            static_cast<double>(s_imu_values[4]),
                            static_cast<double>(s_imu_values[5]),
+                           static_cast<double>(s_ypr_values[0]),
+                           static_cast<double>(s_ypr_values[1]),
+                           static_cast<double>(s_ypr_values[2]),
                            static_cast<unsigned>(s_flex_values[0]),
                            static_cast<unsigned>(s_flex_values[1]),
                            static_cast<unsigned>(s_flex_values[2]),
@@ -667,6 +671,15 @@ void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float g
     s_imu_values[3] = gx;
     s_imu_values[4] = gy;
     s_imu_values[5] = gz;
+    s_timestamp_ms = esp_timer_get_time() / 1000;
+    notify_sensor_json_if_enabled();
+}
+
+
+void ble_gatt_service_update_ypr(float yaw, float pitch, float roll) {
+    s_ypr_values[0] = yaw;
+    s_ypr_values[1] = pitch;
+    s_ypr_values[2] = roll;
     s_timestamp_ms = esp_timer_get_time() / 1000;
     notify_sensor_json_if_enabled();
 }
