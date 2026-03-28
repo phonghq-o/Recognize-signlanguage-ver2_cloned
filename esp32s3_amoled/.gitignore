@@ -1,3 +1,4 @@
 build/
 sdkconfig
 dependencies.lock
+esp32s3_amoled/managed_components/*
