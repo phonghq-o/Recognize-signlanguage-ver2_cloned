@@ -664,19 +664,13 @@ bool ble_gatt_service_get_advertising_enabled(void) {
     return s_ble_enabled;
 }
 
-void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz) {
+void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz, float yaw, float pitch, float roll) {
     s_imu_values[0] = ax;
     s_imu_values[1] = ay;
     s_imu_values[2] = az;
     s_imu_values[3] = gx;
     s_imu_values[4] = gy;
     s_imu_values[5] = gz;
-    s_timestamp_ms = esp_timer_get_time() / 1000;
-    notify_sensor_json_if_enabled();
-}
-
-
-void ble_gatt_service_update_ypr(float yaw, float pitch, float roll) {
     s_ypr_values[0] = yaw;
     s_ypr_values[1] = pitch;
     s_ypr_values[2] = roll;

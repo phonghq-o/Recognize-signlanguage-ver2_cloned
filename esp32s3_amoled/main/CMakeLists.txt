@@ -14,13 +14,14 @@ idf_component_register(SRCS
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
+                    "services/services_ble_hid_mouse.cpp"
                     "app/log_app.c"
                     "app/ble_app.c"
                     "app/resource_app.c"
                     "app/ai_app.c"
                     "app/setting_app.c"
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
-                    REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn
+                    REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn esp_hid
                     PRIV_REQUIRES app_update esp_psram
                     EMBED_FILES "services/canon.pcm")   
                     

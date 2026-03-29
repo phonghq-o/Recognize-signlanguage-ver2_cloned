@@ -13,6 +13,15 @@
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
 
+// Biến lưu giá trị gyro mới nhất
+static float latest_gx = 0.0f, latest_gy = 0.0f, latest_gz = 0.0f;
+
+extern "C" void get_latest_gyro(float* gx, float* gy, float* gz) {
+    if (gx) *gx = latest_gx;
+    if (gy) *gy = latest_gy;
+    if (gz) *gz = latest_gz;
+}
+
 static const char *TAG = "IMU_SERVICE";
 static constexpr BaseType_t IMU_TASK_CORE = 0;
 
@@ -183,6 +192,11 @@ static void imu_task(void *arg) {
                 if (std::abs(f_gy) < 3.0f) f_gy = 0.0f;
                 if (std::abs(f_gz) < 3.0f) f_gz = 0.0f;
 
+                // Cập nhật giá trị gyro mới nhất cho BLE HID Mouse
+                latest_gx = f_gx;
+                latest_gy = f_gy;
+                latest_gz = f_gz;
+
                 int64_t current_time_us = xTaskGetTickCount();
                 float dt = (float)(current_time_us - last_time_us) / 1000.0f;
                 last_time_us = current_time_us;
@@ -191,8 +205,8 @@ static void imu_task(void *arg) {
                 // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
                 //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
-                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz);
-                ble_gatt_service_update_ypr(ypr.yaw, ypr.pitch, ypr.roll);
+                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);  
+                //ble_hid_mouse_update_from_gyro(f_gx, f_gy, f_gz);
             }
         } else {
             ESP_LOGE(TAG, "Failed to read IMU data");

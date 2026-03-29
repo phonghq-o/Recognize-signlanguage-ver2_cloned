@@ -37,7 +37,7 @@ bool ble_gatt_service_set_enabled(bool enabled);
 bool ble_gatt_service_get_enabled(void);
 bool ble_gatt_service_set_advertising_enabled(bool enabled);
 bool ble_gatt_service_get_advertising_enabled(void);
-void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz);
+void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float gy, float gz, float yaw, float pitch, float roll);
 void ble_gatt_service_update_flex(const uint16_t *values, size_t count);
 void ble_gatt_service_update_ypr(float yaw, float pitch, float roll);
 #ifdef __cplusplus
