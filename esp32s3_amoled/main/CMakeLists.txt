@@ -14,7 +14,7 @@ idf_component_register(SRCS
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
-                    "services/services_ble_hid_mouse.cpp"
+                    # "services/services_ble_hid_mouse.cpp"
                     "app/log_app.c"
                     "app/ble_app.c"
                     "app/resource_app.c"
