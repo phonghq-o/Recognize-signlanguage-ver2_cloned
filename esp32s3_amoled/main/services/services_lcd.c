@@ -26,6 +26,7 @@
 #include "log_app.h"
 #include "setting_app.h"
 #include "ble_app.h"
+#include "air_mouse_app.h"
 #include "resource_app.h"
 #include "ai_app.h"
 
@@ -39,6 +40,7 @@ static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_log_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
 static lv_obj_t *s_ble_screen = NULL;
+static lv_obj_t *s_air_mouse_screen = NULL;
 static lv_obj_t *s_resource_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
 static bool s_touch_active = false;
@@ -218,6 +220,8 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
                     setting_app_request_close();
                 } else if (lv_scr_act() == ble_app_get_screen()) {
                     ble_app_request_close();
+                } else if (lv_scr_act() == air_mouse_app_get_screen()) {
+                    air_mouse_app_request_close();
                 } else if (lv_scr_act() == resource_app_get_screen()) {
                     resource_app_request_close();
                 } else if (lv_scr_act() == ai_app_get_screen()) {
@@ -596,6 +600,11 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_bg_opa(s_ble_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_ble_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+        s_air_mouse_screen = lv_obj_create(NULL);
+        lv_obj_set_style_bg_color(s_air_mouse_screen, lv_color_black(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s_air_mouse_screen, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_clear_flag(s_air_mouse_screen, LV_OBJ_FLAG_SCROLLABLE);
+
         s_resource_screen = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_resource_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_resource_screen, LV_OPA_COVER, LV_PART_MAIN);
@@ -634,6 +643,12 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             .screen_h = EXAMPLE_LCD_V_RES,
         };
         ble_app_create(s_home_screen, s_ble_screen, &ble_cfg);
+
+        AirMouseAppConfig air_mouse_cfg = {
+            .screen_w = EXAMPLE_LCD_H_RES,
+            .screen_h = EXAMPLE_LCD_V_RES,
+        };
+        air_mouse_app_create(s_home_screen, s_air_mouse_screen, &air_mouse_cfg);
 
         ResourceAppConfig resource_cfg = {
             .screen_w = EXAMPLE_LCD_H_RES,

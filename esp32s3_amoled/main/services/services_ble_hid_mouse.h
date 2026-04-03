@@ -12,8 +12,22 @@ extern "C" {
 #endif
 
 void ble_hid_mouse_init(void);
-void ble_hid_mouse_send_movement(int8_t dx, int8_t dy, uint8_t buttons);
+bool ble_hid_mouse_set_buttons(uint8_t buttons);
+bool ble_hid_mouse_send_scroll(int8_t wheel);
 void ble_hid_mouse_update_from_gyro(float gyro_x, float gyro_y, float gyro_z);
+
+typedef struct {
+	const char *device_name;
+	bool enabled;
+	bool connected;
+	bool advertising;
+	char remote_addr[18];
+} BleHidMouseStatus;
+
+bool ble_hid_mouse_set_enabled(bool enabled);
+bool ble_hid_mouse_get_status(BleHidMouseStatus *out_status);
+bool ble_hid_mouse_deinit(void);
+bool ble_hid_mouse_is_enabled(void);
 
 #ifdef __cplusplus
 }

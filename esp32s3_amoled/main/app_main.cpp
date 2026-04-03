@@ -16,6 +16,7 @@
 #include "services_rtc.h"
 #include "services_battery.h"
 #include "services_ble_gatt.h"
+#include "services_ble_mode.h"
 #include "services_ai.h"
 
 extern "C" void app_main() {
@@ -35,8 +36,15 @@ extern "C" void app_main() {
     ble_cfg.characteristic_uuid = 0xFF01;
     ble_cfg.local_mtu = 247;
 
+    ble_mode_set_force_reinit(true);
+
     if (!ble_gatt_service_start(&ble_cfg)) {
         ESP_LOGE("APP", "BLE GATT service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    if (!ble_mode_switch_to_gatt()) {
+        ESP_LOGE("APP", "BLE mode switch to GATT failed");
         vTaskDelete(nullptr);
     }
 
@@ -102,7 +110,7 @@ extern "C" void app_main() {
 
     ImuServiceConfig svc_cfg = {};
     svc_cfg.interval_ms = 33;
-    svc_cfg.task_stack_bytes = 4096;
+    svc_cfg.task_stack_bytes = 1024*8;
     svc_cfg.task_priority = 10;
 
     if (!imu_service_start(&svc_cfg)) {
@@ -163,7 +171,7 @@ extern "C" void app_main() {
     }
 
     AiServiceConfig ai_cfg = {};
-    ai_cfg.tensor_arena_size = 3000 * 1024;
+    ai_cfg.tensor_arena_size = 4000 * 1024;
     ai_cfg.prefer_psram = true;
 
     if (!ai_service_start(&ai_cfg)) {

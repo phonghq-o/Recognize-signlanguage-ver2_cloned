@@ -2,6 +2,10 @@
 
 #include <stdio.h>
 
+#include "esp_log.h"
+
+static const char *TAG = "BLE_APP";
+
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_ble_screen = NULL;
 static lv_obj_t *s_ble_app_icon = NULL;
@@ -231,6 +235,7 @@ static void ble_toggle_adv_event_cb(lv_event_t *e)
     }
 
     bool next_enabled = lv_obj_has_state(s_ble_switch, LV_STATE_CHECKED);
+    ESP_LOGI(TAG, "LCD: toggle BLE GATT %s", next_enabled ? "ON" : "OFF");
     if (ble_gatt_service_set_enabled(next_enabled)) {
         BleGattStatus refreshed = {0};
         if (ble_gatt_service_get_status(&refreshed)) {

@@ -12,7 +12,7 @@
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
-
+#include "services_ble_hid_mouse.h"
 // Biến lưu giá trị gyro mới nhất
 static float latest_gx = 0.0f, latest_gy = 0.0f, latest_gz = 0.0f;
 
@@ -205,8 +205,12 @@ static void imu_task(void *arg) {
                 // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
                 //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
-                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);  
-                //ble_hid_mouse_update_from_gyro(f_gx, f_gy, f_gz);
+                if (ble_gatt_service_get_enabled()) {
+                    ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
+                }
+                if (ble_hid_mouse_is_enabled()) {
+                    ble_hid_mouse_update_from_gyro(f_gx, f_gy, f_gz);
+                }
             }
         } else {
             ESP_LOGE(TAG, "Failed to read IMU data");

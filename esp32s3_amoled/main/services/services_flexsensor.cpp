@@ -9,6 +9,7 @@
 #include "hal.h"
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
+#include "services_ble_hid_mouse.h"
 
 static const char *TAG = "FLEX_SENSOR";
 
@@ -18,6 +19,78 @@ static constexpr int FLEX_UART_RX_PIN = 41;
 
 static FlexUartServiceConfig s_cfg = {};
 static uint16_t s_values[FLEX_SENSOR_COUNT] = {};
+static uint8_t s_mouse_buttons = 0;
+static bool s_left_pressed = false;
+static bool s_right_pressed = false;
+static uint8_t s_left_above_count = 0;
+static uint8_t s_left_below_count = 0;
+static uint8_t s_right_above_count = 0;
+static uint8_t s_right_below_count = 0;
+
+static constexpr uint16_t FLEX_LEFT_ON = 2500;
+static constexpr uint16_t FLEX_LEFT_OFF = 2450;
+static constexpr uint16_t FLEX_RIGHT_ON = 2500;
+static constexpr uint16_t FLEX_RIGHT_OFF = 2450;
+static constexpr uint8_t FLEX_DEBOUNCE_SAMPLES = 1;
+
+static void update_mouse_buttons_from_flex(const uint16_t *values) {
+    if (values == nullptr || FLEX_SENSOR_COUNT < 4) {
+        return;
+    }
+
+    const uint16_t left_value = values[0];
+    const uint16_t right_value = values[1];
+
+    const bool left_above = left_value >= FLEX_LEFT_ON;
+    const bool left_below = left_value <= FLEX_LEFT_OFF;
+    const bool right_above = right_value >= FLEX_RIGHT_ON;
+    const bool right_below = right_value <= FLEX_RIGHT_OFF;
+
+    s_left_above_count = left_above ? (uint8_t)(s_left_above_count + 1) : 0;
+    s_left_below_count = left_below ? (uint8_t)(s_left_below_count + 1) : 0;
+    s_right_above_count = right_above ? (uint8_t)(s_right_above_count + 1) : 0;
+    s_right_below_count = right_below ? (uint8_t)(s_right_below_count + 1) : 0;
+
+    bool next_left = s_left_pressed;
+    bool next_right = s_right_pressed;
+
+    if (!s_left_pressed && s_left_above_count >= FLEX_DEBOUNCE_SAMPLES) {
+        next_left = true;
+        s_left_above_count = 0;
+    } else if (s_left_pressed && s_left_below_count >= FLEX_DEBOUNCE_SAMPLES) {
+        next_left = false;
+        s_left_below_count = 0;
+    }
+
+    if (!s_right_pressed && s_right_above_count >= FLEX_DEBOUNCE_SAMPLES) {
+        next_right = true;
+        s_right_above_count = 0;
+    } else if (s_right_pressed && s_right_below_count >= FLEX_DEBOUNCE_SAMPLES) {
+        next_right = false;
+        s_right_below_count = 0;
+    }
+
+    if (next_left == s_left_pressed && next_right == s_right_pressed) {
+        return;
+    }
+
+    s_left_pressed = next_left;
+    s_right_pressed = next_right;
+
+    uint8_t buttons = 0;
+    if (s_left_pressed) {
+        buttons |= 0x01;
+    }
+    if (s_right_pressed) {
+        buttons |= 0x02;
+    }
+
+    s_mouse_buttons = buttons;
+    if (ble_hid_mouse_is_enabled()) {
+        ESP_LOGI(TAG, "Flex click: left=%d right=%d", s_left_pressed ? 1 : 0, s_right_pressed ? 1 : 0);
+        ble_hid_mouse_set_buttons(s_mouse_buttons);
+    }
+}
 
 static uint32_t s_request_sent_count = 0;
 static uint32_t s_valid_frame_count = 0;
@@ -241,6 +314,7 @@ static void uart_rx_task(void *arg) {
                     memcpy(s_values, values, sizeof(values));
                     lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
                     ble_gatt_service_update_flex(values, FLEX_SENSOR_COUNT);
+                    update_mouse_buttons_from_flex(values);
                     s_valid_frame_count++;
                     s_response_received = true;
                 }

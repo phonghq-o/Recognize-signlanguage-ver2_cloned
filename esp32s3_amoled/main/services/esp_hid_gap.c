@@ -14,6 +14,8 @@
 #include "freertos/semphr.h"
 
 #include "esp_hid_gap.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 
 #if CONFIG_BT_NIMBLE_ENABLED
 #include "host/ble_hs.h"
@@ -38,6 +40,68 @@ static size_t num_bt_scan_results = 0;
 
 static esp_hid_scan_result_t *ble_scan_results = NULL;
 static size_t num_ble_scan_results = 0;
+
+static bool s_has_bonded_peer = false;
+static esp_bd_addr_t s_bonded_addr = {0};
+static esp_ble_addr_type_t s_bonded_addr_type = BLE_ADDR_TYPE_PUBLIC;
+
+static void load_bonded_peer_from_nvs(void)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t ret = nvs_open("ble_hid", NVS_READONLY, &handle);
+    if (ret != ESP_OK) {
+        return;
+    }
+
+    size_t addr_len = sizeof(s_bonded_addr);
+    ret = nvs_get_blob(handle, "peer_addr", s_bonded_addr, &addr_len);
+    if (ret == ESP_OK && addr_len == sizeof(s_bonded_addr)) {
+        uint8_t addr_type = 0;
+        if (nvs_get_u8(handle, "peer_type", &addr_type) == ESP_OK) {
+            s_bonded_addr_type = (esp_ble_addr_type_t)addr_type;
+            s_has_bonded_peer = true;
+        }
+    }
+
+    nvs_close(handle);
+}
+
+static void save_bonded_peer_to_nvs(const esp_bd_addr_t addr, esp_ble_addr_type_t addr_type)
+{
+    nvs_handle_t handle = 0;
+    esp_err_t ret = nvs_open("ble_hid", NVS_READWRITE, &handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS open failed: %s", esp_err_to_name(ret));
+        return;
+    }
+
+    ret = nvs_set_blob(handle, "peer_addr", addr, sizeof(esp_bd_addr_t));
+    if (ret == ESP_OK) {
+        ret = nvs_set_u8(handle, "peer_type", (uint8_t)addr_type);
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_commit(handle);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS save failed: %s", esp_err_to_name(ret));
+    }
+
+    nvs_close(handle);
+}
+
+static void apply_bonded_whitelist_if_needed(void)
+{
+    if (!s_has_bonded_peer) {
+        return;
+    }
+
+    esp_err_t ret = esp_ble_gap_update_whitelist(ESP_BLE_WHITELIST_ADD,
+                                                 s_bonded_addr,
+                                                 s_bonded_addr_type);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "Whitelist add failed: %s", esp_err_to_name(ret));
+    }
+}
 #endif
 
 static SemaphoreHandle_t bt_hidh_cb_semaphore = NULL;
@@ -558,6 +622,11 @@ static void ble_gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
             ESP_LOGE(TAG, "BLE GAP AUTH ERROR: 0x%x", param->ble_security.auth_cmpl.fail_reason);
         } else {
             ESP_LOGI(TAG, "BLE GAP AUTH SUCCESS");
+            memcpy(s_bonded_addr, param->ble_security.auth_cmpl.bd_addr, sizeof(esp_bd_addr_t));
+            s_bonded_addr_type = param->ble_security.auth_cmpl.addr_type;
+            s_has_bonded_peer = true;
+            save_bonded_peer_to_nvs(s_bonded_addr, s_bonded_addr_type);
+            apply_bonded_whitelist_if_needed();
         }
         ble_hid_task_start_up();
         break;
@@ -640,6 +709,9 @@ esp_err_t esp_hid_ble_gap_adv_init(uint16_t appearance, const char *device_name)
 {
 
     esp_err_t ret;
+
+    load_bonded_peer_from_nvs();
+    apply_bonded_whitelist_if_needed();
 
     const uint8_t hidd_service_uuid128[] = {
         0xfb, 0x34, 0x9b, 0x5f, 0x80, 0x00, 0x00, 0x80, 0x00, 0x10, 0x00, 0x00, 0x12, 0x18, 0x00, 0x00,
@@ -724,6 +796,13 @@ esp_err_t esp_hid_ble_gap_adv_start(void)
         .channel_map        = ADV_CHNL_ALL,
         .adv_filter_policy  = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY,
     };
+
+    if (s_has_bonded_peer) {
+        hidd_adv_params.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_WLST;
+    } else {
+        hidd_adv_params.adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY;
+    }
+
     return esp_ble_gap_start_advertising(&hidd_adv_params);
 }
 #endif /* CONFIG_BT_BLE_ENABLED */
@@ -1050,8 +1129,8 @@ esp_err_t esp_hid_gap_init(uint8_t mode)
     }
 
     if (bt_hidh_cb_semaphore != NULL) {
-        ESP_LOGE(TAG, "Already initialised");
-        return ESP_FAIL;
+        ESP_LOGW(TAG, "Already initialised");
+        return ESP_OK;
     }
 
     bt_hidh_cb_semaphore = xSemaphoreCreateBinary();
@@ -1075,6 +1154,21 @@ esp_err_t esp_hid_gap_init(uint8_t mode)
         vSemaphoreDelete(ble_hidh_cb_semaphore);
         ble_hidh_cb_semaphore = NULL;
         return ret;
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t esp_hid_gap_deinit(void)
+{
+    if (bt_hidh_cb_semaphore != NULL) {
+        vSemaphoreDelete(bt_hidh_cb_semaphore);
+        bt_hidh_cb_semaphore = NULL;
+    }
+
+    if (ble_hidh_cb_semaphore != NULL) {
+        vSemaphoreDelete(ble_hidh_cb_semaphore);
+        ble_hidh_cb_semaphore = NULL;
     }
 
     return ESP_OK;
