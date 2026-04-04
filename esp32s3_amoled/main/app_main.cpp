@@ -31,22 +31,13 @@ extern "C" void app_main() {
     }
 
     BleGattServiceConfig ble_cfg = {};
-    ble_cfg.device_name = "ESP32S3_AMOLED";
+    ble_cfg.device_name = "ESP32S3_GATT";
     ble_cfg.service_uuid = 0x00FF;
     ble_cfg.characteristic_uuid = 0xFF01;
     ble_cfg.local_mtu = 247;
 
     ble_mode_set_force_reinit(true);
-
-    if (!ble_gatt_service_start(&ble_cfg)) {
-        ESP_LOGE("APP", "BLE GATT service start failed");
-        vTaskDelete(nullptr);
-    }
-
-    if (!ble_mode_switch_to_gatt()) {
-        ESP_LOGE("APP", "BLE mode switch to GATT failed");
-        vTaskDelete(nullptr);
-    }
+    ble_mode_set_gatt_config(&ble_cfg);
 
 
     ImuConfig imu_cfg = {};

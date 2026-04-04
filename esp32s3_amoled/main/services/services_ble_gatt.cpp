@@ -301,6 +301,56 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
                 s_status.advertising = false;
             }
             break;
+
+        // --- Pairing / security events (for hosts like macOS) ---
+        case ESP_GAP_BLE_SEC_REQ_EVT:
+            // Peer is requesting to pair/bond with us
+            ESP_LOGI(TAG,
+                     "GAP SEC_REQ (pairing request) from " ESP_BD_ADDR_STR,
+                     ESP_BD_ADDR_HEX(param->ble_security.ble_req.bd_addr));
+            // Accept the security request so pairing can proceed
+            esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+            break;
+
+        case ESP_GAP_BLE_AUTH_CMPL_EVT:
+            if (!param->ble_security.auth_cmpl.success) {
+                ESP_LOGE(TAG,
+                         "GAP AUTH ERROR: 0x%x, peer=" ESP_BD_ADDR_STR,
+                         param->ble_security.auth_cmpl.fail_reason,
+                         ESP_BD_ADDR_HEX(param->ble_security.auth_cmpl.bd_addr));
+            } else {
+                ESP_LOGI(TAG,
+                         "GAP AUTH SUCCESS, bonded peer=" ESP_BD_ADDR_STR,
+                         ESP_BD_ADDR_HEX(param->ble_security.auth_cmpl.bd_addr));
+            }
+            break;
+
+        case ESP_GAP_BLE_KEY_EVT:
+            ESP_LOGI(TAG,
+                     "GAP KEY type = %d",
+                     param->ble_security.ble_key.key_type);
+            break;
+
+        case ESP_GAP_BLE_PASSKEY_NOTIF_EVT:
+            ESP_LOGI(TAG,
+                     "GAP PASSKEY_NOTIF passkey:%" PRIu32,
+                     param->ble_security.key_notif.passkey);
+            break;
+
+        case ESP_GAP_BLE_NC_REQ_EVT:
+            ESP_LOGI(TAG,
+                     "GAP NC_REQ passkey:%" PRIu32,
+                     param->ble_security.key_notif.passkey);
+            esp_ble_confirm_reply(param->ble_security.key_notif.bd_addr, true);
+            break;
+
+        case ESP_GAP_BLE_PASSKEY_REQ_EVT:
+            ESP_LOGI(TAG,
+                     "GAP PASSKEY_REQ from " ESP_BD_ADDR_STR,
+                     ESP_BD_ADDR_HEX(param->ble_security.ble_req.bd_addr));
+            // Nếu muốn dùng passkey cố định, có thể gọi esp_ble_passkey_reply() ở đây.
+            break;
+
         default:
             break;
     }

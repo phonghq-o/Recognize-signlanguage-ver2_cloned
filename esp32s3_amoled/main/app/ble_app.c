@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "esp_log.h"
+#include "services_ble_mode.h"
 
 static const char *TAG = "BLE_APP";
 
@@ -236,7 +237,14 @@ static void ble_toggle_adv_event_cb(lv_event_t *e)
 
     bool next_enabled = lv_obj_has_state(s_ble_switch, LV_STATE_CHECKED);
     ESP_LOGI(TAG, "LCD: toggle BLE GATT %s", next_enabled ? "ON" : "OFF");
-    if (ble_gatt_service_set_enabled(next_enabled)) {
+    bool ok = false;
+    if (next_enabled) {
+        ok = ble_mode_switch_to_gatt();
+    } else {
+        ok = ble_gatt_service_set_enabled(false);
+    }
+
+    if (ok) {
         BleGattStatus refreshed = {0};
         if (ble_gatt_service_get_status(&refreshed)) {
             ble_app_set_status(&refreshed);

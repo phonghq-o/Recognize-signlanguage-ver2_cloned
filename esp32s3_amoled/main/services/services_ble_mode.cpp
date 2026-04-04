@@ -13,6 +13,13 @@ namespace {
 
 static const char *TAG = "BLE_MODE";
 static bool s_force_reinit = false;
+static BleGattServiceConfig s_gatt_cfg = {
+    .device_name = "ESP32S3_GATT",
+    .service_uuid = 0x00FF,
+    .characteristic_uuid = 0xFF01,
+    .local_mtu = 247,
+};
+static bool s_has_custom_gatt_cfg = false;
 
 static esp_err_t ignore_invalid_state(esp_err_t ret, const char *what) {
     if (ret == ESP_ERR_INVALID_STATE) {
@@ -41,6 +48,32 @@ void ble_mode_set_force_reinit(bool enable) {
     s_force_reinit = enable;
 }
 
+void ble_mode_set_gatt_config(const BleGattServiceConfig *cfg) {
+    if (cfg == nullptr) {
+        s_has_custom_gatt_cfg = false;
+        s_gatt_cfg.device_name = "ESP32S3_GATT";
+        s_gatt_cfg.service_uuid = 0x00FF;
+        s_gatt_cfg.characteristic_uuid = 0xFF01;
+        s_gatt_cfg.local_mtu = 247;
+        return;
+    }
+
+    s_gatt_cfg = *cfg;
+    if (s_gatt_cfg.device_name == nullptr || s_gatt_cfg.device_name[0] == '\0') {
+        s_gatt_cfg.device_name = "ESP32S3_GATT";
+    }
+    if (s_gatt_cfg.service_uuid == 0) {
+        s_gatt_cfg.service_uuid = 0x00FF;
+    }
+    if (s_gatt_cfg.characteristic_uuid == 0) {
+        s_gatt_cfg.characteristic_uuid = 0xFF01;
+    }
+    if (s_gatt_cfg.local_mtu < 23) {
+        s_gatt_cfg.local_mtu = 247;
+    }
+    s_has_custom_gatt_cfg = true;
+}
+
 bool ble_mode_switch_to_gatt(void) {
     ble_hid_mouse_set_enabled(false);
     if (s_force_reinit) {
@@ -50,7 +83,8 @@ bool ble_mode_switch_to_gatt(void) {
     }
 
     if (!ble_gatt_service_is_running()) {
-        if (!ble_gatt_service_start(nullptr)) {
+        const BleGattServiceConfig *start_cfg = s_has_custom_gatt_cfg ? &s_gatt_cfg : nullptr;
+        if (!ble_gatt_service_start(start_cfg)) {
             ESP_LOGE(TAG, "GATT start failed");
             return false;
         }

@@ -50,6 +50,43 @@ static void hid_format_bda(char *dst, size_t dst_size, const uint8_t bda[6]) {
              bda[5]);
 }
 
+// Configure BLE security and keys so that hosts like macOS
+// can discover and bond with the HID device reliably.
+static void ble_hid_config_security(void) {
+    esp_ble_auth_req_t auth_req = ESP_LE_AUTH_REQ_SC_BOND;
+    esp_ble_io_cap_t iocap = ESP_IO_CAP_NONE;  // Just Works pairing, no PIN
+    uint8_t key_size = 16;
+    uint8_t init_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+    uint8_t rsp_key  = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+
+    esp_err_t ret;
+
+    ret = esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth_req, sizeof(auth_req));
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set auth_req failed: %s", esp_err_to_name(ret));
+    }
+
+    ret = esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &iocap, sizeof(iocap));
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set iocap failed: %s", esp_err_to_name(ret));
+    }
+
+    ret = esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size));
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set key_size failed: %s", esp_err_to_name(ret));
+    }
+
+    ret = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &init_key, sizeof(init_key));
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set init_key failed: %s", esp_err_to_name(ret));
+    }
+
+    ret = esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &rsp_key, sizeof(rsp_key));
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set rsp_key failed: %s", esp_err_to_name(ret));
+    }
+}
+
 
 static const uint8_t kMouseReportMap[] = {
     0x05, 0x01,                    // USAGE_PAGE (Generic Desktop)
@@ -96,7 +133,7 @@ static esp_hid_device_config_t s_hid_config = {
     .vendor_id = 0x16C0,
     .product_id = 0x05DF,
     .version = 0x0100,
-    .device_name = "ESP32S3 Air Mouse",
+    .device_name = "air mouse",
     .manufacturer_name = "Espressif",
     .serial_number = "1234567890",
     .report_maps = s_report_maps,
@@ -141,7 +178,9 @@ static void ble_hid_event_callback(void *handler_args, esp_event_base_t base, in
     switch (event) {
         case ESP_HIDD_START_EVENT:
             ESP_LOGI(TAG, "HID start");
-            esp_hid_ble_gap_adv_start();
+            if (esp_hid_ble_gap_adv_start() != ESP_OK) {
+                ESP_LOGW(TAG, "HID start: adv_start failed");
+            }
             break;
         case ESP_HIDD_CONNECT_EVENT:
             ESP_LOGI(TAG, "HID connect");
@@ -149,7 +188,9 @@ static void ble_hid_event_callback(void *handler_args, esp_event_base_t base, in
             break;
         case ESP_HIDD_DISCONNECT_EVENT:
             ESP_LOGI(TAG, "HID disconnect");
-            esp_hid_ble_gap_adv_start();
+            if (esp_hid_ble_gap_adv_start() != ESP_OK) {
+                ESP_LOGW(TAG, "HID disconnect: adv_start failed");
+            }
             break;
         case ESP_HIDD_CONTROL_EVENT:
             if (param != nullptr && param->control.control == 0) {
@@ -204,6 +245,17 @@ void ble_hid_mouse_init(void) {
         }
         s_gap_inited = true;
     }
+
+    // Ensure the advertised device name is set so that
+    // hosts like macOS can see a proper name in scan lists.
+    ret = esp_ble_gap_set_device_name(s_hid_config.device_name);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG_GAP, "set_device_name failed: %s", esp_err_to_name(ret));
+    }
+
+    // Configure BLE security / bonding parameters suitable for
+    // macOS and other desktop OSes.
+    ble_hid_config_security();
 
     ret = esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_MOUSE, s_hid_config.device_name);
     if (ret != ESP_OK) {
@@ -265,7 +317,7 @@ void ble_hid_mouse_update_from_gyro(float gyro_x, float gyro_y, float gyro_z) {
     //     return;
     // }
 
-    const float sensitivity = 0.5f;
+    const float sensitivity = 0.6f;
     //const float wheel_sensitivity = 0.5f;
 
     int dz = (int)(gyro_z * sensitivity);
@@ -308,7 +360,17 @@ bool ble_hid_mouse_set_enabled(bool enabled) {
         return true;
     }
 
-    esp_err_t ret = esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_MOUSE, s_hid_config.device_name);
+    // Re-apply device name and security settings whenever we
+    // (re-)enable HID, so hosts like macOS always see a
+    // consistent configuration and can pair reliably.
+    esp_err_t ret = esp_ble_gap_set_device_name(s_hid_config.device_name);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG_GAP, "set_device_name (enable) failed: %s", esp_err_to_name(ret));
+    }
+
+    ble_hid_config_security();
+
+    ret = esp_hid_ble_gap_adv_init(ESP_HID_APPEARANCE_MOUSE, s_hid_config.device_name);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "adv init failed: %s", esp_err_to_name(ret));
         return false;
