@@ -241,12 +241,13 @@ static void air_mouse_toggle_event_cb(lv_event_t *e)
 
     bool next_enabled = lv_obj_has_state(s_toggle_switch, LV_STATE_CHECKED);
     ESP_LOGI(TAG, "LCD: toggle HID %s", next_enabled ? "ON" : "OFF");
+    bool ok = false;
     if (next_enabled) {
-        ble_mode_switch_to_hid();
+        ok = ble_mode_switch_to_hid();
     } else {
-        ble_mode_switch_to_gatt();
+        ok = ble_hid_mouse_set_enabled(false);
     }
-    if (ble_hid_mouse_set_enabled(next_enabled)) {
+    if (ok) {
         BleHidMouseStatus refreshed = {0};
         if (ble_hid_mouse_get_status(&refreshed)) {
             air_mouse_set_status(&refreshed);

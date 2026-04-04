@@ -152,8 +152,8 @@ extern "C" void app_main() {
     }
 
     BatteryServiceConfig battery_cfg = {};
-    battery_cfg.interval_ms = 2000;
-    battery_cfg.task_stack_bytes = 3072;
+    battery_cfg.interval_ms = 10000;
+    battery_cfg.task_stack_bytes = 1024*3;
     battery_cfg.task_priority = 10;
 
     if (!battery_service_start(&battery_cfg)) {

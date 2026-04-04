@@ -71,6 +71,8 @@ static bool s_started = false;
 static bool s_ble_enabled = true;
 static bool s_notify_enabled = false;
 static uint8_t s_adv_config_done = 0;
+static bool s_adv_ready = false;
+static bool s_adv_start_pending = false;
 static esp_gatt_char_prop_t s_property = 0;
 static BleGattStatus s_status = {};
 static int64_t s_timestamp_ms = 0;
@@ -275,22 +277,41 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
     switch (event) {
         case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
             s_adv_config_done &= (~ADV_CONFIG_FLAG);
-            if (s_adv_config_done == 0 && s_ble_enabled && !s_status.connected) {
-                esp_ble_gap_start_advertising(&s_adv_params);
+            if (s_adv_config_done == 0) {
+                s_adv_ready = true;
+            }
+            if (s_adv_ready && s_ble_enabled && !s_status.connected && !s_adv_start_pending) {
+                esp_err_t start_ret = esp_ble_gap_start_advertising(&s_adv_params);
+                if (start_ret != ESP_OK && start_ret != ESP_ERR_INVALID_STATE) {
+                    ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(start_ret));
+                } else {
+                    s_adv_start_pending = true;
+                }
             }
             break;
         case ESP_GAP_BLE_SCAN_RSP_DATA_SET_COMPLETE_EVT:
             s_adv_config_done &= (~SCAN_RSP_CONFIG_FLAG);
-            if (s_adv_config_done == 0 && s_ble_enabled && !s_status.connected) {
-                esp_ble_gap_start_advertising(&s_adv_params);
+            if (s_adv_config_done == 0) {
+                s_adv_ready = true;
+            }
+            if (s_adv_ready && s_ble_enabled && !s_status.connected && !s_adv_start_pending) {
+                esp_err_t start_ret = esp_ble_gap_start_advertising(&s_adv_params);
+                if (start_ret != ESP_OK && start_ret != ESP_ERR_INVALID_STATE) {
+                    ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(start_ret));
+                } else {
+                    s_adv_start_pending = true;
+                }
             }
             break;
         case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
             if (param->adv_start_cmpl.status != ESP_BT_STATUS_SUCCESS) {
                 ESP_LOGE(TAG, "Advertising start failed");
                 s_status.advertising = false;
+                s_adv_start_pending = false;
             } else {
+                ESP_LOGI(TAG, "Advertising started");
                 s_status.advertising = true;
+                s_adv_start_pending = false;
             }
             break;
         case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
@@ -299,6 +320,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event,
             } else {
                 ESP_LOGI(TAG, "Advertising stopped");
                 s_status.advertising = false;
+                s_adv_start_pending = false;
             }
             break;
 
@@ -378,12 +400,14 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event,
                 ESP_LOGE(TAG, "config adv data failed: %s", esp_err_to_name(ret));
             }
             s_adv_config_done |= ADV_CONFIG_FLAG;
+            s_adv_ready = false;
 
             ret = esp_ble_gap_config_adv_data(&s_scan_rsp_data);
             if (ret != ESP_OK) {
                 ESP_LOGE(TAG, "config scan rsp failed: %s", esp_err_to_name(ret));
             }
             s_adv_config_done |= SCAN_RSP_CONFIG_FLAG;
+            s_adv_ready = false;
 
             esp_ble_gatts_create_service(gatts_if,
                                          &s_profile_tab[PROFILE_APP_ID].service_id,
@@ -544,7 +568,27 @@ static void gatts_event_handler(esp_gatts_cb_event_t event,
 
 bool ble_gatt_service_start(const BleGattServiceConfig *cfg) {
     if (s_started) {
-        return true;
+        esp_bt_controller_status_t bt_status = esp_bt_controller_get_status();
+        esp_bluedroid_status_t bd_status = esp_bluedroid_get_status();
+        if (bt_status == ESP_BT_CONTROLLER_STATUS_ENABLED &&
+            bd_status == ESP_BLUEDROID_STATUS_ENABLED) {
+            return true;
+        }
+
+        s_started = false;
+        s_notify_enabled = false;
+        s_adv_config_done = 0;
+        s_adv_ready = false;
+        s_adv_start_pending = false;
+        s_status.started = false;
+        s_status.connected = false;
+        s_status.advertising = false;
+        s_status.conn_id = 0xFFFF;
+        s_profile_tab[PROFILE_APP_ID].gatts_if = ESP_GATT_IF_NONE;
+        s_profile_tab[PROFILE_APP_ID].conn_id = 0xFFFF;
+        s_profile_tab[PROFILE_APP_ID].service_handle = 0;
+        s_profile_tab[PROFILE_APP_ID].char_handle = 0;
+        s_profile_tab[PROFILE_APP_ID].descr_handle = 0;
     }
 
     if (cfg != nullptr) {
@@ -564,6 +608,9 @@ bool ble_gatt_service_start(const BleGattServiceConfig *cfg) {
     }
 
     memset(&s_status, 0, sizeof(s_status));
+    s_adv_config_done = 0;
+    s_adv_ready = false;
+    s_adv_start_pending = false;
     load_ble_enabled_from_nvs();
     s_status.service_uuid = s_cfg.service_uuid;
     s_status.characteristic_uuid = s_cfg.characteristic_uuid;
@@ -646,7 +693,14 @@ bool ble_gatt_service_start(const BleGattServiceConfig *cfg) {
 }
 
 bool ble_gatt_service_is_running() {
-    return s_started;
+    if (!s_started) {
+        return false;
+    }
+
+    esp_bt_controller_status_t bt_status = esp_bt_controller_get_status();
+    esp_bluedroid_status_t bd_status = esp_bluedroid_get_status();
+    return (bt_status == ESP_BT_CONTROLLER_STATUS_ENABLED &&
+            bd_status == ESP_BLUEDROID_STATUS_ENABLED);
 }
 
 bool ble_gatt_service_get_status(BleGattStatus *out_status) {
@@ -659,6 +713,16 @@ bool ble_gatt_service_get_status(BleGattStatus *out_status) {
 
 bool ble_gatt_service_set_enabled(bool enabled) {
     if (enabled == s_ble_enabled) {
+        if (enabled && !s_status.connected && !s_status.advertising && s_adv_ready) {
+            esp_err_t start_ret = esp_ble_gap_start_advertising(&s_adv_params);
+            if (start_ret != ESP_OK && start_ret != ESP_ERR_INVALID_STATE) {
+                ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(start_ret));
+                return false;
+            }
+            if (start_ret == ESP_OK) {
+                s_status.advertising = true;
+            }
+        }
         return true;
     }
 
@@ -691,11 +755,54 @@ bool ble_gatt_service_set_enabled(bool enabled) {
         return true;
     }
 
-    if (!s_status.connected && s_adv_config_done == 0) {
+    s_notify_enabled = false;
+    if (s_status.connected) {
+        esp_err_t close_ret = esp_ble_gatts_close(
+            s_profile_tab[PROFILE_APP_ID].gatts_if,
+            s_profile_tab[PROFILE_APP_ID].conn_id);
+        if (close_ret != ESP_OK && close_ret != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "Close GATT connection failed: %s", esp_err_to_name(close_ret));
+        }
+    }
+
+    esp_err_t stop_ret = esp_ble_gap_stop_advertising();
+    if (stop_ret != ESP_OK && stop_ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "Stop advertising failed: %s", esp_err_to_name(stop_ret));
+    }
+
+    if (!s_adv_ready && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED) {
+        s_adv_config_done = 0;
+        s_adv_ready = false;
+
+        esp_err_t adv_ret = esp_ble_gap_config_adv_data(&s_adv_data);
+        if (adv_ret == ESP_OK) {
+            s_adv_config_done |= ADV_CONFIG_FLAG;
+        } else if (adv_ret == ESP_ERR_INVALID_STATE) {
+            s_adv_ready = true;
+        } else {
+            ESP_LOGW(TAG, "config adv data failed: %s", esp_err_to_name(adv_ret));
+            return false;
+        }
+
+        esp_err_t scan_ret = esp_ble_gap_config_adv_data(&s_scan_rsp_data);
+        if (scan_ret == ESP_OK) {
+            s_adv_config_done |= SCAN_RSP_CONFIG_FLAG;
+        } else if (scan_ret == ESP_ERR_INVALID_STATE) {
+            s_adv_ready = true;
+        } else {
+            ESP_LOGW(TAG, "config scan rsp failed: %s", esp_err_to_name(scan_ret));
+            return false;
+        }
+    }
+
+    if (!s_status.connected && s_adv_ready) {
         esp_err_t start_ret = esp_ble_gap_start_advertising(&s_adv_params);
         if (start_ret != ESP_OK && start_ret != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(TAG, "Start advertising failed: %s", esp_err_to_name(start_ret));
             return false;
+        }
+        if (start_ret == ESP_OK) {
+            s_status.advertising = true;
         }
     }
 
