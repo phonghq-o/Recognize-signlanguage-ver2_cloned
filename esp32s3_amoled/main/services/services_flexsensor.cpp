@@ -19,6 +19,8 @@ static constexpr int FLEX_UART_RX_PIN = 41;
 
 static FlexUartServiceConfig s_cfg = {};
 static uint16_t s_values[FLEX_SENSOR_COUNT] = {};
+static uint16_t s_baseline[FLEX_SENSOR_COUNT] = {};
+static bool s_has_baseline = false;
 static uint8_t s_mouse_buttons = 0;
 static bool s_left_pressed = false;
 static bool s_right_pressed = false;
@@ -29,9 +31,43 @@ static uint8_t s_right_below_count = 0;
 
 static constexpr uint16_t FLEX_LEFT_ON = 2500;
 static constexpr uint16_t FLEX_LEFT_OFF = 2450;
-static constexpr uint16_t FLEX_RIGHT_ON = 2500;
-static constexpr uint16_t FLEX_RIGHT_OFF = 2450;
+static constexpr uint16_t FLEX_RIGHT_ON = 2550;
+static constexpr uint16_t FLEX_RIGHT_OFF = 2500;
 static constexpr uint8_t FLEX_DEBOUNCE_SAMPLES = 1;
+
+bool get_latest_flex_values(uint16_t *values, size_t count) {
+    if (values == nullptr || count < FLEX_SENSOR_COUNT) {
+        return false;
+    }
+
+    memcpy(values, s_values, sizeof(s_values));
+    return true;
+}
+
+bool flexsensor_calibrate_baseline(void) {
+    memcpy(s_baseline, s_values, sizeof(s_baseline));
+    s_has_baseline = true;
+    ESP_LOGI(TAG, "Flex calibration: baseline updated");
+    return true;
+}
+
+bool get_latest_flex_values_calibrated(uint16_t *values, size_t count) {
+    if (values == nullptr || count < FLEX_SENSOR_COUNT) {
+        return false;
+    }
+
+    if (!s_has_baseline) {
+        memcpy(values, s_values, sizeof(s_values));
+        return true;
+    }
+
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        uint16_t raw = s_values[i];
+        uint16_t base = s_baseline[i];
+        values[i] = (raw >= base) ? (uint16_t)(raw - base) : 0;
+    }
+    return true;
+}
 
 static void update_mouse_buttons_from_flex(const uint16_t *values) {
     if (values == nullptr || FLEX_SENSOR_COUNT < 4) {

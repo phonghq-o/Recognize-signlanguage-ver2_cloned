@@ -15,7 +15,7 @@
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 
-#include "ai_model/dummy_data.h"
+#include "ai_model/prepare_data.h"
 #include "services_lcd.h"
 
 extern const unsigned char lstm_model_int8_tflite[];
@@ -147,66 +147,60 @@ static bool run_inference_once()
         return false;
     }
 
-    int correct = 0;
-    int64_t total_infer_us = 0;
+    if (!prepare_data_push_latest()) {
+        return true;
+    }
 
-    for (int sample_id = 0; sample_id < TEST_SAMPLES; ++sample_id) {
-        int index = 0;
-        for (int i = 0; i < 128; ++i) {
-            for (int j = 0; j < 9; ++j) {
-                s_input->data.f[index++] = test_samples[sample_id][i][j];
-            }
-        }
+    if (!prepare_data_is_ready()) {
+        return true;
+    }
 
-        int64_t start_time = esp_timer_get_time();
-        //ESP_LOGI(TAG, "Running inference for sample=%d", sample_id);
-        TfLiteStatus invoke_status = s_interpreter->Invoke();
-        int64_t end_time = esp_timer_get_time();
+    const size_t required = PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT;
+    if ((s_input->bytes / sizeof(float)) < required) {
+        ESP_LOGE(TAG, "Input tensor too small: have=%u need=%u", (unsigned)s_input->bytes, (unsigned)(required * sizeof(float)));
+        return false;
+    }
 
-        if (invoke_status != kTfLiteOk) {
-            ESP_LOGE(TAG, "Invoke failed at sample=%d", sample_id);
-            return false;
-        }
+    if (!prepare_data_get_window(s_input->data.f, required)) {
+        return false;
+    }
 
-        int64_t infer_us = end_time - start_time;
-        total_infer_us += infer_us;
+    int64_t start_time = esp_timer_get_time();
+    TfLiteStatus invoke_status = s_interpreter->Invoke();
+    int64_t end_time = esp_timer_get_time();
 
-        float *y_pred = s_output->data.f;
-        int predicted_label = 0;
+    if (invoke_status != kTfLiteOk) {
+        ESP_LOGE(TAG, "Invoke failed");
+        return false;
+    }
+
+    int64_t infer_us = end_time - start_time;
+    float *y_pred = s_output->data.f;
+    int num_classes = (int)(s_output->bytes / sizeof(float));
+    int predicted_label = 0;
+    if (num_classes > 0) {
         float max_val = y_pred[0];
-        for (int i = 1; i < NUM_CLASSES; ++i) {
+        for (int i = 1; i < num_classes; ++i) {
             if (y_pred[i] > max_val) {
                 max_val = y_pred[i];
                 predicted_label = i;
             }
         }
+    }
 
-        if (predicted_label == test_labels[sample_id]) {
-            ++correct;
-        }
+    lcd_service_set_ai_inference(s_inference_count,
+                                 predicted_label,
+                                 -1,
+                                 infer_us);
 
-        lcd_service_set_ai_inference(sample_id,
-                                     predicted_label,
-                                     test_labels[sample_id],
-                                     infer_us);
-
-        // ESP_LOGI(TAG,
-        //              "sample=%d predicted=%d actual=%d infer=%" PRId64 "us",
-        //              sample_id,
-        //              predicted_label,
-        //              test_labels[sample_id],
-        //              infer_us);
-        vTaskDelay(pdMS_TO_TICKS(10));  // Small delay to allow other tasks to run
+    if (s_cfg.log_each_sample) {
+        ESP_LOGI(TAG,
+                 "run=%d predicted=%d infer=%" PRId64 "us",
+                 s_inference_count,
+                 predicted_label,
+                 infer_us);
     }
     ++s_inference_count;
-    float accuracy = (float)correct / (float)TEST_SAMPLES;
-    int64_t avg_us = total_infer_us / TEST_SAMPLES;
-    ESP_LOGI(TAG,
-             "run=%d accuracy=%.2f%% avg_infer=%" PRId64 "us samples=%d",
-             s_inference_count,
-             (double)(accuracy * 100.0f),
-             avg_us,
-             TEST_SAMPLES);
     return true;
 }
 
@@ -230,6 +224,8 @@ static void ai_task(void *arg)
         vTaskDelete(nullptr);
         return;
     }
+
+    prepare_data_init();
 
     // vTaskPrioritySet(nullptr, AI_TASK_RUN_PRIORITY);
     // ESP_LOGI(TAG, "AI task priority switched to %u", (unsigned)AI_TASK_RUN_PRIORITY);

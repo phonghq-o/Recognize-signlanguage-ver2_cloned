@@ -8,13 +8,24 @@
 
 #define FLEX_SENSOR_COUNT 5
 
-struct FlexUartServiceConfig {
+typedef struct FlexUartServiceConfig {
     uart_port_t uart_port;
     int baud_rate;
     uint32_t task_stack_bytes;
     UBaseType_t task_priority;
     uint32_t interval_ms;
-};
+} FlexUartServiceConfig;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 bool flex_uart_service_start(const FlexUartServiceConfig *cfg);
 bool flex_uart_service_update_values(const uint16_t *values, size_t count);
+bool get_latest_flex_values(uint16_t *values, size_t count);
+bool flexsensor_calibrate_baseline(void);
+bool get_latest_flex_values_calibrated(uint16_t *values, size_t count);
+
+#ifdef __cplusplus
+}
+#endif

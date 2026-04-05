@@ -7,16 +7,27 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "nvs.h"
 
 #include "services_imu.h"
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
 #include "services_ble_hid_mouse.h"
-// Biến lưu giá trị gyro mới nhất
+// Biến lưu giá trị IMU mới nhất
+static float latest_ax = 0.0f, latest_ay = 0.0f, latest_az = 0.0f;
 static float latest_gx = 0.0f, latest_gy = 0.0f, latest_gz = 0.0f;
 
 extern "C" void get_latest_gyro(float* gx, float* gy, float* gz) {
+    if (gx) *gx = latest_gx;
+    if (gy) *gy = latest_gy;
+    if (gz) *gz = latest_gz;
+}
+
+extern "C" void get_latest_imu(float* ax, float* ay, float* az, float* gx, float* gy, float* gz) {
+    if (ax) *ax = latest_ax;
+    if (ay) *ay = latest_ay;
+    if (az) *az = latest_az;
     if (gx) *gx = latest_gx;
     if (gy) *gy = latest_gy;
     if (gz) *gz = latest_gz;
@@ -81,6 +92,16 @@ static KalmanFilter1D kf_gz(R_GYRO, Q_GYRO);
 
 static float gyro_offset_x = 0.0f, gyro_offset_y = 0.0f, gyro_offset_z = 0.0f;
 static bool gyro_calibrated = false;
+static volatile bool s_calibration_requested = false;
+
+static constexpr const char *IMU_NVS_NAMESPACE = "imu_cal";
+static constexpr const char *IMU_NVS_KEY_OFFSETS = "gyro_off";
+
+struct ImuGyroOffsets {
+    float x;
+    float y;
+    float z;
+};
 
 struct YawPitchRoll {
     float yaw;
@@ -109,8 +130,8 @@ static YawPitchRoll compute_yaw_pitch_roll(float ax, float ay, float az, float g
 
 // Calibration function (blocking, gọi khi khởi động service)
 static void calibrate_gyro() {
-    const int CALIB_SAMPLES = 200;
-    const float GYRO_NOISE_THRESH = 20.0f;
+    const int CALIB_SAMPLES = 500;
+    const float GYRO_NOISE_THRESH = 10.0f;
     int samples = 0;
     float sum_x = 0, sum_y = 0, sum_z = 0;
     float min_x = FLT_MAX, min_y = FLT_MAX, min_z = FLT_MAX;
@@ -159,19 +180,68 @@ static void calibrate_gyro() {
     ESP_LOGI(TAG, "IMU CALIB: Done. Offset: %.3f %.3f %.3f", gyro_offset_x, gyro_offset_y, gyro_offset_z);
 }
 
+static bool load_gyro_offsets_from_nvs() {
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(IMU_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    ImuGyroOffsets offsets = {};
+    size_t len = sizeof(offsets);
+    err = nvs_get_blob(handle, IMU_NVS_KEY_OFFSETS, &offsets, &len);
+    nvs_close(handle);
+    if (err != ESP_OK || len != sizeof(offsets)) {
+        return false;
+    }
+
+    gyro_offset_x = offsets.x;
+    gyro_offset_y = offsets.y;
+    gyro_offset_z = offsets.z;
+    gyro_calibrated = true;
+    ESP_LOGI(TAG, "IMU CALIB: Loaded offsets from NVS");
+    return true;
+}
+
+static bool save_gyro_offsets_to_nvs() {
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(IMU_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    ImuGyroOffsets offsets = {gyro_offset_x, gyro_offset_y, gyro_offset_z};
+    err = nvs_set_blob(handle, IMU_NVS_KEY_OFFSETS, &offsets, sizeof(offsets));
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "IMU CALIB: Failed to save offsets (%s)", esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "IMU CALIB: Offsets saved to NVS");
+    return true;
+}
+
 static ImuServiceConfig s_cfg = {};
 
 static void imu_task(void *arg) {
     (void)arg;
 
-    // Tiến hành calib trước khi vào vòng lặp chính
-    if (!gyro_calibrated) calibrate_gyro();
+    load_gyro_offsets_from_nvs();
 
     ImuSample sample = {};
     const TickType_t delay_ticks = pdMS_TO_TICKS(s_cfg.interval_ms);
     TickType_t last_wake_tick = xTaskGetTickCount();
     TickType_t last_time_us = last_wake_tick;
     while (true) {
+        if (s_calibration_requested) {
+            s_calibration_requested = false;
+            calibrate_gyro();
+            save_gyro_offsets_to_nvs();
+        }
+
         if (imu_driver_read(&sample)) {
             if (!sample.data_ready) {
                 ESP_LOGW(TAG, "Data not ready yet");
@@ -192,7 +262,10 @@ static void imu_task(void *arg) {
                 if (std::abs(f_gy) < 3.0f) f_gy = 0.0f;
                 if (std::abs(f_gz) < 3.0f) f_gz = 0.0f;
 
-                // Cập nhật giá trị gyro mới nhất cho BLE HID Mouse
+                // Cập nhật giá trị IMU mới nhất cho BLE HID Mouse và AI
+                latest_ax = f_ax;
+                latest_ay = f_ay;
+                latest_az = f_az;
                 latest_gx = f_gx;
                 latest_gy = f_gy;
                 latest_gz = f_gz;
@@ -237,4 +310,9 @@ bool imu_service_start(const ImuServiceConfig *cfg) {
         IMU_TASK_CORE);
 
     return ok == pdPASS;
+}
+
+extern "C" bool imu_service_request_calibration(void) {
+    s_calibration_requested = true;
+    return true;
 }

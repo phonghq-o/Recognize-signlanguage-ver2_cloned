@@ -18,6 +18,7 @@
 #include "services_ble_gatt.h"
 #include "services_ble_mode.h"
 #include "services_ai.h"
+#include "services_calibration.h"
 
 extern "C" void app_main() {
     esp_err_t nvs_ret = nvs_flash_init();
@@ -118,6 +119,19 @@ extern "C" void app_main() {
 
     if (!flex_uart_service_start(&uart_cfg)) {
         ESP_LOGE("APP", "Flex UART service start failed");
+        vTaskDelete(nullptr);
+    }
+        
+    CalibrationServiceConfig calib_cfg = {};
+    calib_cfg.button_gpio = GPIO_NUM_0;
+    calib_cfg.active_low = true;
+    calib_cfg.poll_interval_ms = 20;
+    calib_cfg.debounce_ms = 60;
+    calib_cfg.task_stack_bytes =1024*4;
+    calib_cfg.task_priority = 3;
+
+    if (!calibration_service_start(&calib_cfg)) {
+        ESP_LOGE("APP", "Calibration service start failed");
         vTaskDelete(nullptr);
     }
 
