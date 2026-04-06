@@ -25,6 +25,8 @@ bool flex_uart_service_update_values(const uint16_t *values, size_t count);
 bool get_latest_flex_values(uint16_t *values, size_t count);
 bool flexsensor_calibrate_baseline(void);
 bool get_latest_flex_values_calibrated(uint16_t *values, size_t count);
+bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *max_values, size_t count);
+bool get_latest_flex_values_normalized(float *values, size_t count);
 
 #ifdef __cplusplus
 }

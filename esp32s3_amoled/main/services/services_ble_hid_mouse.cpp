@@ -16,6 +16,7 @@
 #include "esp_hidd_gatts.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "services_flexsensor.h"
 
 #if CONFIG_BT_BLE_ENABLED
 #include "esp_gatts_api.h"
@@ -141,6 +142,16 @@ static esp_hid_device_config_t s_hid_config = {
 };
 
 static inline int clamp_i32(int value, int min_val, int max_val) {
+    if (value < min_val) {
+        return min_val;
+    }
+    if (value > max_val) {
+        return max_val;
+    }
+    return value;
+}
+
+static inline float clamp_f32(float value, float min_val, float max_val) {
     if (value < min_val) {
         return min_val;
     }
@@ -317,7 +328,23 @@ void ble_hid_mouse_update_from_gyro(float gyro_x, float gyro_y, float gyro_z) {
     //     return;
     // }
 
-    const float sensitivity = 0.6f;
+    static constexpr size_t FLEX_F4_INDEX = 3;
+    static constexpr uint16_t FLEX_F4_MIN = 1500;
+    static constexpr uint16_t FLEX_F4_MAX = 2200;
+    static constexpr float SENSITIVITY_MIN = 0.2f;
+    static constexpr float SENSITIVITY_MAX = 1.40f;
+
+    uint16_t flex_values[FLEX_SENSOR_COUNT] = {};
+    float sensitivity = 0.6f;
+    if (get_latest_flex_values(flex_values, FLEX_SENSOR_COUNT)) {
+        const uint16_t f4 = flex_values[FLEX_F4_INDEX];
+        const float normalized = clamp_f32(
+            (static_cast<float>(f4) - static_cast<float>(FLEX_F4_MIN)) /
+            (static_cast<float>(FLEX_F4_MAX) - static_cast<float>(FLEX_F4_MIN)),
+            0.0f,
+            1.0f);
+        sensitivity = SENSITIVITY_MAX - normalized * (SENSITIVITY_MAX - SENSITIVITY_MIN);
+    }
     //const float wheel_sensitivity = 0.5f;
 
     int dz = (int)(gyro_z * sensitivity);

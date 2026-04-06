@@ -21,6 +21,9 @@ static FlexUartServiceConfig s_cfg = {};
 static uint16_t s_values[FLEX_SENSOR_COUNT] = {};
 static uint16_t s_baseline[FLEX_SENSOR_COUNT] = {};
 static bool s_has_baseline = false;
+static uint16_t s_range_min[FLEX_SENSOR_COUNT] = {};
+static uint16_t s_range_max[FLEX_SENSOR_COUNT] = {};
+static bool s_has_range = false;
 static uint8_t s_mouse_buttons = 0;
 static bool s_left_pressed = false;
 static bool s_right_pressed = false;
@@ -65,6 +68,57 @@ bool get_latest_flex_values_calibrated(uint16_t *values, size_t count) {
         uint16_t raw = s_values[i];
         uint16_t base = s_baseline[i];
         values[i] = (raw >= base) ? (uint16_t)(raw - base) : 0;
+    }
+    return true;
+}
+
+bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *max_values, size_t count) {
+    if (min_values == nullptr || max_values == nullptr || count != FLEX_SENSOR_COUNT) {
+        return false;
+    }
+
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        uint16_t min_v = min_values[i];
+        uint16_t max_v = max_values[i];
+        if (max_v <= min_v) {
+            max_v = static_cast<uint16_t>(min_v + 1);
+        }
+        s_range_min[i] = min_v;
+        s_range_max[i] = max_v;
+    }
+
+    s_has_range = true;
+    ESP_LOGI(TAG,
+             "Flex normalize range set: min=[%u,%u,%u,%u,%u], max=[%u,%u,%u,%u,%u]",
+             s_range_min[0],
+             s_range_min[1],
+             s_range_min[2],
+             s_range_min[3],
+             s_range_min[4],
+             s_range_max[0],
+             s_range_max[1],
+             s_range_max[2],
+             s_range_max[3],
+             s_range_max[4]);
+    return true;
+}
+
+bool get_latest_flex_values_normalized(float *values, size_t count) {
+    if (values == nullptr || count < FLEX_SENSOR_COUNT || !s_has_range) {
+        return false;
+    }
+
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        const float raw = static_cast<float>(s_values[i]);
+        const float min_v = static_cast<float>(s_range_min[i]);
+        const float max_v = static_cast<float>(s_range_max[i]);
+        float norm = (raw - min_v) / (max_v - min_v);
+        if (norm < 0.0f) {
+            norm = 0.0f;
+        } else if (norm > 1.0f) {
+            norm = 1.0f;
+        }
+        values[i] = norm;
     }
     return true;
 }
