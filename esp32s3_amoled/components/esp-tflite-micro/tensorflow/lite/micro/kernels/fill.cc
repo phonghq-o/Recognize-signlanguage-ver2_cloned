@@ -116,6 +116,9 @@ TfLiteStatus FillEval(TfLiteContext* context, TfLiteNode* node) {
     case kTfLiteFloat32:
       FillImpl<float>(value, output);
       break;
+    case kTfLiteInt16:
+      FillImpl<int16_t>(value, output);
+      break;
     case kTfLiteInt32:
       FillImpl<int32_t>(value, output);
       break;
@@ -123,7 +126,7 @@ TfLiteStatus FillEval(TfLiteContext* context, TfLiteNode* node) {
       FillImpl<int8_t>(value, output);
       break;
     default:
-      MicroPrintf("Fill only currently supports float32 for input 1, got %d.",
+      MicroPrintf("Fill only currently supports float32/int16/int32/int8 for input 1, got %s.",
                   TfLiteTypeGetName(value->type));
       return kTfLiteError;
   }

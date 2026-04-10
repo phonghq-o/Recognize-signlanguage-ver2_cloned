@@ -1,8 +1,16 @@
 #include "hal.h"
 
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_psram.h"
+#include "esp_spiffs.h"
 
 static const char *TAG = "HAL_UART";
+static const char *TAG_SPIFFS = "HAL_SPIFFS";
 
 struct I2cBusState {
     bool initialized;
@@ -12,6 +20,9 @@ struct I2cBusState {
 };
 
 static I2cBusState s_i2c_bus_state[I2C_NUM_MAX] = {};
+static bool s_spiffs_mounted = false;
+static char s_spiffs_base_path[16] = "";
+static char s_spiffs_label[16] = "";
 
 bool hal_i2c_master_init(i2c_port_t port, gpio_num_t sda, gpio_num_t scl, uint32_t clk_hz) {
     if (port < 0 || port >= I2C_NUM_MAX) {
@@ -162,6 +173,102 @@ int hal_uart_write(uart_port_t port, const uint8_t *data, size_t len) {
     }
 
     return uart_write_bytes(port, reinterpret_cast<const char *>(data), len);
+}
+
+bool hal_spiffs_mount(const HalSpiffsMountConfig *cfg) {
+    if (cfg == nullptr || cfg->base_path == nullptr || cfg->partition_label == nullptr) {
+        return false;
+    }
+
+    if (s_spiffs_mounted) {
+        if (strcmp(s_spiffs_base_path, cfg->base_path) == 0 && strcmp(s_spiffs_label, cfg->partition_label) == 0) {
+            return true;
+        }
+        ESP_LOGE(TAG_SPIFFS, "SPIFFS already mounted with different config");
+        return false;
+    }
+
+    esp_vfs_spiffs_conf_t conf = {
+        .base_path = cfg->base_path,
+        .partition_label = cfg->partition_label,
+        .max_files = static_cast<size_t>(cfg->max_files),
+        .format_if_mount_failed = cfg->format_if_mount_failed,
+    };
+
+    esp_err_t err = esp_vfs_spiffs_register(&conf);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG_SPIFFS, "SPIFFS mount failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    size_t total = 0;
+    size_t used = 0;
+    if (esp_spiffs_info(conf.partition_label, &total, &used) == ESP_OK) {
+        ESP_LOGI(TAG_SPIFFS, "SPIFFS mounted: total=%u used=%u", (unsigned)total, (unsigned)used);
+    }
+
+    strncpy(s_spiffs_base_path, cfg->base_path, sizeof(s_spiffs_base_path) - 1);
+    s_spiffs_base_path[sizeof(s_spiffs_base_path) - 1] = '\0';
+    strncpy(s_spiffs_label, cfg->partition_label, sizeof(s_spiffs_label) - 1);
+    s_spiffs_label[sizeof(s_spiffs_label) - 1] = '\0';
+    s_spiffs_mounted = true;
+    return true;
+}
+
+bool hal_spiffs_read_file(const char *path, bool prefer_psram, uint8_t **out_data, size_t *out_size) {
+    if (path == nullptr || out_data == nullptr || out_size == nullptr) {
+        return false;
+    }
+
+    FILE *fp = fopen(path, "rb");
+    if (fp == nullptr) {
+        ESP_LOGE(TAG_SPIFFS, "Open file failed: %s", path);
+        return false;
+    }
+
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        ESP_LOGE(TAG_SPIFFS, "Seek end failed: %s", path);
+        fclose(fp);
+        return false;
+    }
+
+    long file_size = ftell(fp);
+    if (file_size <= 0) {
+        ESP_LOGE(TAG_SPIFFS, "Invalid file size: %ld", file_size);
+        fclose(fp);
+        return false;
+    }
+    rewind(fp);
+
+    uint32_t caps = MALLOC_CAP_8BIT;
+    if (prefer_psram && esp_psram_is_initialized()) {
+        caps |= MALLOC_CAP_SPIRAM;
+    } else {
+        caps |= MALLOC_CAP_INTERNAL;
+    }
+
+    uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc((size_t)file_size, caps));
+    if (buffer == nullptr && (caps & MALLOC_CAP_SPIRAM)) {
+        ESP_LOGW(TAG_SPIFFS, "PSRAM alloc failed, retry internal RAM");
+        buffer = static_cast<uint8_t *>(heap_caps_malloc((size_t)file_size, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    }
+    if (buffer == nullptr) {
+        ESP_LOGE(TAG_SPIFFS, "File allocation failed (%ld bytes)", file_size);
+        fclose(fp);
+        return false;
+    }
+
+    size_t read = fread(buffer, 1, (size_t)file_size, fp);
+    fclose(fp);
+    if (read != (size_t)file_size) {
+        ESP_LOGE(TAG_SPIFFS, "File read failed: read=%u size=%ld", (unsigned)read, file_size);
+        heap_caps_free(buffer);
+        return false;
+    }
+
+    *out_data = buffer;
+    *out_size = (size_t)file_size;
+    return true;
 }
 
 bool hal_spi_bus_init(spi_host_device_t host, const spi_bus_config_t *cfg, spi_dma_chan_t dma_chan) {

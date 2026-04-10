@@ -36,6 +36,51 @@ long long conv_total_time = 0;
 namespace tflite {
 namespace {
 
+static const char* TfLiteTypeName(TfLiteType type) {
+  switch (type) {
+    case kTfLiteNoType:
+      return "kTfLiteNoType";
+    case kTfLiteFloat32:
+      return "kTfLiteFloat32";
+    case kTfLiteInt32:
+      return "kTfLiteInt32";
+    case kTfLiteUInt8:
+      return "kTfLiteUInt8";
+    case kTfLiteInt64:
+      return "kTfLiteInt64";
+    case kTfLiteString:
+      return "kTfLiteString";
+    case kTfLiteBool:
+      return "kTfLiteBool";
+    case kTfLiteInt16:
+      return "kTfLiteInt16";
+    case kTfLiteComplex64:
+      return "kTfLiteComplex64";
+    case kTfLiteInt8:
+      return "kTfLiteInt8";
+    case kTfLiteFloat16:
+      return "kTfLiteFloat16";
+    case kTfLiteFloat64:
+      return "kTfLiteFloat64";
+    case kTfLiteComplex128:
+      return "kTfLiteComplex128";
+    case kTfLiteUInt64:
+      return "kTfLiteUInt64";
+    case kTfLiteResource:
+      return "kTfLiteResource";
+    case kTfLiteVariant:
+      return "kTfLiteVariant";
+    case kTfLiteUInt32:
+      return "kTfLiteUInt32";
+    case kTfLiteUInt16:
+      return "kTfLiteUInt16";
+    case kTfLiteInt4:
+      return "kTfLiteInt4";
+    default:
+      return "kTfLiteUnknown";
+  }
+}
+
 struct NodeData {
   OpDataConv op_data;
 #if ESP_NN
@@ -75,6 +120,11 @@ static TfLiteStatus Prepare(TfLiteContext* context, TfLiteNode* node) {
   TF_LITE_ENSURE_EQ(context, input_channels % filter_input_channels, 0);
 
   TF_LITE_ENSURE_EQ(context, input->type, output->type);
+  TF_LITE_KERNEL_LOG(context,
+                     "Conv tensor types: input=%d (%s), filter=%d (%s), output=%d (%s)",
+                     static_cast<int>(input->type), TfLiteTypeName(input->type),
+                     static_cast<int>(filter->type), TfLiteTypeName(filter->type),
+                     static_cast<int>(output->type), TfLiteTypeName(output->type));
   TF_LITE_ENSURE_MSG(
       context,
       (input->type == kTfLiteFloat32 && filter->type == kTfLiteFloat32) ||

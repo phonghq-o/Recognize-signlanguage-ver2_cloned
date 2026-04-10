@@ -12,7 +12,7 @@ idf_component_register(SRCS
                     "services/services_ble_gatt.cpp"
                     "services/services_ai.cpp"
                     "services/ai_model/prepare_data.c"
-                    "services/ai_model/qat_lstm_model_32.cc"
+                    # "services/ai_model/qat_lstm_model_32.cc"
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
@@ -27,8 +27,10 @@ idf_component_register(SRCS
                     "app/setting_app.c"
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
                     REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn esp_hid
-                    PRIV_REQUIRES app_update esp_psram
+                    PRIV_REQUIRES app_update esp_psram spiffs
                     EMBED_FILES "services/canon.pcm")   
+                    
+spiffs_create_partition_image(storage ../spiffs FLASH_IN_PROJECT)
                     
                     
 set_source_files_properties(

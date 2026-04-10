@@ -15,17 +15,18 @@
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/schema/schema_generated.h"
 
-#include "ai_model/prepare_data.h"
+#include "ai_model/dummy_data.h"
+#include "hal.h"
 #include "services_lcd.h"
 
-extern const unsigned char lstm_model_int8_tflite[];
+
 
 static const char *TAG = "AI_SERVICE";
 static constexpr size_t DEFAULT_TENSOR_ARENA_SIZE = (1000 * 1024);
 static constexpr BaseType_t AI_TASK_CORE = 1;
 static constexpr UBaseType_t AI_TASK_INIT_PRIORITY = tskIDLE_PRIORITY;
 static constexpr UBaseType_t AI_TASK_RUN_PRIORITY = 1;
-static constexpr uint32_t DEFAULT_INTERVAL_MS = 100;
+static constexpr uint32_t DEFAULT_INTERVAL_MS = 20;
 
 namespace {
 const tflite::Model *s_model = nullptr;
@@ -34,8 +35,11 @@ TfLiteTensor *s_input = nullptr;
 TfLiteTensor *s_output = nullptr;
 uint8_t *s_tensor_arena = nullptr;
 size_t s_tensor_arena_size = 0;
+uint8_t *s_model_data = nullptr;
+size_t s_model_size = 0;
+static const char *s_model_path = "/spiffs/model_qat.tflite";
 
-using ResolverType = tflite::MicroMutableOpResolver<16>;
+using ResolverType = tflite::MicroMutableOpResolver<18>;
 static ResolverType s_resolver;
 static AiServiceConfig s_cfg = {};
 static bool s_resolver_initialized = false;
@@ -44,6 +48,33 @@ static bool s_model_bound = false;
 static bool s_tensors_allocated = false;
 static bool s_task_started = false;
 static int s_inference_count = 0;
+static int s_correct_count = 0;
+static int s_total_count = 0;
+
+static bool load_model_from_spiffs()
+{
+    if (s_model_data != nullptr && s_model_size > 0) {
+        return true;
+    }
+
+    HalSpiffsMountConfig cfg = {
+        .base_path = "/spiffs",
+        .partition_label = "storage",
+        .max_files = 3,
+        .format_if_mount_failed = false,
+    };
+
+    if (!hal_spiffs_mount(&cfg)) {
+        return false;
+    }
+
+    if (!hal_spiffs_read_file(s_model_path, s_cfg.prefer_psram, &s_model_data, &s_model_size)) {
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Model loaded from SPIFFS: %u bytes", (unsigned)s_model_size);
+    return true;
+}
 
 static void init_resolver_if_needed()
 {
@@ -52,6 +83,9 @@ static void init_resolver_if_needed()
     }
 
     s_resolver.AddAdd();
+    s_resolver.AddConv2D();
+    s_resolver.AddMaxPool2D();
+    s_resolver.AddReshape();
     s_resolver.AddDequantize();
     s_resolver.AddFill();
     s_resolver.AddFullyConnected();
@@ -107,7 +141,14 @@ static bool bind_default_model()
         return false;
     }
 
-    const tflite::Model *candidate_model = tflite::GetModel(lstm_model_int8_tflite);
+    const tflite::Model *candidate_model = nullptr;
+    if (load_model_from_spiffs()) {
+        candidate_model = tflite::GetModel(s_model_data);
+        if (candidate_model == nullptr) {
+            ESP_LOGE(TAG, "SPIFFS model parse failed");
+        }
+    }
+
     if (candidate_model == nullptr) {
         return false;
     }
@@ -147,22 +188,48 @@ static bool run_inference_once()
         return false;
     }
 
-    if (!prepare_data_push_latest()) {
-        return true;
+    if (s_input->type != kTfLiteFloat32) {
+        ESP_LOGE(TAG, "Dummy input expects FLOAT32 tensor");
+        return false;
+    }
+    if (s_input->dims == nullptr || s_input->dims->size != 4) {
+        ESP_LOGE(TAG, "Dummy input expects 4D tensor, got dims=%d",
+                 s_input->dims ? s_input->dims->size : -1);
+        return false;
     }
 
-    if (!prepare_data_is_ready()) {
-        return true;
-    }
-
-    const size_t required = PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT;
+    const int batch = s_input->dims->data[0];
+    const int height = s_input->dims->data[1];
+    const int width = s_input->dims->data[2];
+    const int channels = s_input->dims->data[3];
+    const size_t required = (size_t)height * (size_t)width * (size_t)channels;
     if ((s_input->bytes / sizeof(float)) < required) {
-        ESP_LOGE(TAG, "Input tensor too small: have=%u need=%u", (unsigned)s_input->bytes, (unsigned)(required * sizeof(float)));
+        ESP_LOGE(TAG,
+                 "Input tensor too small: have=%u need=%u",
+                 (unsigned)s_input->bytes,
+                 (unsigned)(required * sizeof(float)));
         return false;
     }
 
-    if (!prepare_data_get_window(s_input->data.f, required)) {
-        return false;
+    if (batch != 1 || height != 128 || width != 9 || channels != 1) {
+        ESP_LOGW(TAG,
+                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,128,9,1]",
+                 batch, height, width, channels);
+    }
+
+    const int sample_index = s_inference_count % TEST_SAMPLES;
+    const float *sample = &test_samples[sample_index][0][0];
+    size_t out_index = 0;
+    for (int h = 0; h < height; ++h) {
+        for (int w = 0; w < width; ++w) {
+            for (int c = 0; c < channels; ++c) {
+                float value = 0.0f;
+                if (h < 128 && w < 9 && c == 0) {
+                    value = sample[h * 9 + w];
+                }
+                s_input->data.f[out_index++] = value;
+            }
+        }
     }
 
     int64_t start_time = esp_timer_get_time();
@@ -188,18 +255,29 @@ static bool run_inference_once()
         }
     }
 
+    const int expected_label = test_labels[sample_index];
+    ++s_total_count;
+    if (predicted_label == expected_label) {
+        ++s_correct_count;
+    }
+    const float accuracy = (s_total_count > 0)
+                               ? (static_cast<float>(s_correct_count) / static_cast<float>(s_total_count))
+                               : 0.0f;
+
     lcd_service_set_ai_inference(s_inference_count,
                                  predicted_label,
-                                 -1,
+                                 expected_label,
                                  infer_us);
 
-    if (s_cfg.log_each_sample) {
-        ESP_LOGI(TAG,
-                 "run=%d predicted=%d infer=%" PRId64 "us",
-                 s_inference_count,
-                 predicted_label,
-                 infer_us);
-    }
+
+    ESP_LOGI(TAG,
+                "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
+                s_inference_count,
+                predicted_label,
+                expected_label,
+                accuracy,
+                infer_us);
+    
     ++s_inference_count;
     return true;
 }
@@ -224,8 +302,6 @@ static void ai_task(void *arg)
         vTaskDelete(nullptr);
         return;
     }
-
-    prepare_data_init();
 
     // vTaskPrioritySet(nullptr, AI_TASK_RUN_PRIORITY);
     // ESP_LOGI(TAG, "AI task priority switched to %u", (unsigned)AI_TASK_RUN_PRIORITY);
