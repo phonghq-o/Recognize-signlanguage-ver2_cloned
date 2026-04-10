@@ -12,7 +12,6 @@ idf_component_register(SRCS
                     "services/services_ble_gatt.cpp"
                     "services/services_ai.cpp"
                     "services/ai_model/prepare_data.c"
-                    # "services/ai_model/qat_lstm_model_32.cc"
                     "services/services_battery.cpp"
                     "services/services_rtc.cpp"
                     "services/services_lcd.c"
