@@ -43,6 +43,7 @@ static lv_obj_t *s_ble_screen = NULL;
 static lv_obj_t *s_air_mouse_screen = NULL;
 static lv_obj_t *s_resource_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
+static lv_obj_t *s_notice_label = NULL;
 static bool s_touch_active = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -336,7 +337,7 @@ void lcd_service_set_time(uint8_t hour, uint8_t minute, uint8_t second)
     example_lvgl_unlock();
 }
 
-void lcd_service_set_flex_values(const uint16_t *values, size_t count)
+void lcd_service_set_flex_values(const float *values, size_t count)
 {
     if (lvgl_mux == NULL || values == NULL || count < 5) {
         return;
@@ -402,6 +403,29 @@ void lcd_service_set_ai_inference(int sample_id,
     }
 
     ai_app_set_inference_log(sample_id, predicted_label, actual_label, infer_us);
+
+    example_lvgl_unlock();
+}
+
+void lcd_service_show_message(const char *message)
+{
+    if (lvgl_mux == NULL) {
+        return;
+    }
+
+    if (!example_lvgl_lock(50)) {
+        return;
+    }
+
+    if (s_notice_label != NULL) {
+        if (message == NULL || message[0] == '\0') {
+            lv_obj_add_flag(s_notice_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_label_set_text(s_notice_label, message);
+            lv_obj_clear_flag(s_notice_label, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(s_notice_label);
+        }
+    }
 
     example_lvgl_unlock();
 }
@@ -681,6 +705,15 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         style_status_label(s_log_battery_label);
         lv_label_set_text(s_log_battery_label, "BAT: --");
         lv_obj_align(s_log_battery_label, LV_ALIGN_TOP_RIGHT, -10, 8);
+
+        s_notice_label = lv_label_create(lv_layer_top());
+        style_status_label(s_notice_label);
+        lv_obj_set_width(s_notice_label, EXAMPLE_LCD_H_RES - 24);
+        lv_obj_set_style_text_align(s_notice_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_label_set_long_mode(s_notice_label, LV_LABEL_LONG_WRAP);
+        lv_label_set_text(s_notice_label, "");
+        lv_obj_align(s_notice_label, LV_ALIGN_TOP_MID, 0, 42);
+        lv_obj_add_flag(s_notice_label, LV_OBJ_FLAG_HIDDEN);
 
         lv_scr_load(s_home_screen);
 

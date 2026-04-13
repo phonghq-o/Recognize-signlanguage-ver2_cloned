@@ -20,7 +20,7 @@ static void push_sample(float ax,
 						float gx,
 						float gy,
 						float gz,
-						const uint16_t *flex,
+						const float *flex,
 						size_t flex_count)
 {
 	if (flex == NULL || flex_count < FLEX_SENSOR_COUNT) {
@@ -33,11 +33,11 @@ static void push_sample(float ax,
 	s_window[s_write_index][3] = gx;
 	s_window[s_write_index][4] = gy;
 	s_window[s_write_index][5] = gz;
-	s_window[s_write_index][6] = (float)flex[0];
-	s_window[s_write_index][7] = (float)flex[1];
-	s_window[s_write_index][8] = (float)flex[2];
-	s_window[s_write_index][9] = (float)flex[3];
-	s_window[s_write_index][10] = (float)flex[4];
+	s_window[s_write_index][6] = flex[0];
+	s_window[s_write_index][7] = flex[1];
+	s_window[s_write_index][8] = flex[2];
+	s_window[s_write_index][9] = flex[3];
+	s_window[s_write_index][10] = flex[4];
 
 	s_write_index++;
 	if (s_write_index >= PREPARE_DATA_FRAME_COUNT) {
@@ -63,12 +63,16 @@ bool prepare_data_push_latest(void)
 	float gx = 0.0f;
 	float gy = 0.0f;
 	float gz = 0.0f;
-	uint16_t flex[FLEX_SENSOR_COUNT] = {};
+	float flex[FLEX_SENSOR_COUNT] = {};
 
 	get_latest_imu(&ax, &ay, &az, &gx, &gy, &gz);
-	if (!get_latest_flex_values_calibrated(flex, FLEX_SENSOR_COUNT)) {
-		if (!get_latest_flex_values(flex, FLEX_SENSOR_COUNT)) {
+	if (!get_latest_flex_values_normalized(flex, FLEX_SENSOR_COUNT)) {
+		uint16_t flex_raw[FLEX_SENSOR_COUNT] = {};
+		if (!get_latest_flex_values(flex_raw, FLEX_SENSOR_COUNT)) {
 			return false;
+		}
+		for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+			flex[i] = (float)flex_raw[i];
 		}
 	}
 

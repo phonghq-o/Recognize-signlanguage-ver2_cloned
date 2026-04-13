@@ -7,6 +7,9 @@
 #define SENSOR_HISTORY_SECONDS (5)
 #define SENSOR_SAMPLE_PERIOD_MS (100)
 #define SENSOR_HISTORY_POINTS ((SENSOR_HISTORY_SECONDS * 1000) / SENSOR_SAMPLE_PERIOD_MS)
+#define FLEX_DISPLAY_MIN_Q (0)
+#define FLEX_DISPLAY_MAX_Q (10000)
+#define FLEX_DISPLAY_Q_FACTOR (100.0f)
 #define ACCEL_DISPLAY_MIN (-8000)
 #define ACCEL_DISPLAY_MAX (8000)
 #define GYRO_DISPLAY_MIN (-100000)
@@ -46,6 +49,7 @@ static bool s_log_transitioning = false;
 static lv_timer_t *s_log_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
 static bool s_close_anim_running = false;
+static lv_timer_t *s_close_anim_timeout_timer = NULL;
 static int16_t s_log_icon_x = 12;
 static int16_t s_log_icon_y = 66;
 static int16_t s_log_icon_w = 168;
@@ -60,6 +64,7 @@ static void close_anim_set_y(void *obj, int32_t value);
 static void close_anim_set_w(void *obj, int32_t value);
 static void close_anim_set_h(void *obj, int32_t value);
 static void close_anim_cleanup(lv_anim_t *a);
+static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
 
 static int32_t clamp_i32(int32_t value, int32_t min_value, int32_t max_value)
@@ -134,7 +139,12 @@ static void sensor_value_label_update(enum SensorChannelId channel, int32_t valu
     }
 
     if (channel <= SENSOR_CH_F5) {
-        lv_label_set_text_fmt(value_label, "%ld", (long)value);
+        int32_t int_part = value / 100;
+        int32_t frac_part = value % 100;
+        if (frac_part < 0) {
+            frac_part = -frac_part;
+        }
+        lv_label_set_text_fmt(value_label, "%ld.%02ld", (long)int_part, (long)frac_part);
     } else {
         int32_t integer = value / 100;
         int32_t fraction = value % 100;
@@ -271,11 +281,25 @@ static void close_anim_set_h(void *obj, int32_t value)
 static void close_anim_cleanup(lv_anim_t *a)
 {
     (void)a;
+    if (s_close_anim_timeout_timer != NULL) {
+        lv_timer_del(s_close_anim_timeout_timer);
+        s_close_anim_timeout_timer = NULL;
+    }
     if (s_close_overlay != NULL) {
         lv_obj_del(s_close_overlay);
         s_close_overlay = NULL;
     }
     s_close_anim_running = false;
+}
+
+static void close_anim_timeout_cb(lv_timer_t *t)
+{
+    if (t == s_close_anim_timeout_timer) {
+        s_close_anim_timeout_timer = NULL;
+    }
+    if (s_close_anim_running) {
+        close_anim_cleanup(NULL);
+    }
 }
 
 static void start_close_to_home_animation(void)
@@ -358,8 +382,18 @@ static void start_close_to_home_animation(void)
     lv_anim_set_values(&anim_h, s_screen_h, target_h);
     lv_anim_set_time(&anim_h, 50);
     lv_anim_set_exec_cb(&anim_h, close_anim_set_h);
+    lv_anim_set_ready_cb(&anim_h, close_anim_cleanup);
     lv_anim_set_deleted_cb(&anim_h, close_anim_cleanup);
     lv_anim_start(&anim_h);
+
+    if (s_close_anim_timeout_timer != NULL) {
+        lv_timer_del(s_close_anim_timeout_timer);
+        s_close_anim_timeout_timer = NULL;
+    }
+    s_close_anim_timeout_timer = lv_timer_create_basic();
+    lv_timer_set_repeat_count(s_close_anim_timeout_timer, 1);
+    lv_timer_set_period(s_close_anim_timeout_timer, 100);
+    lv_timer_set_cb(s_close_anim_timeout_timer, close_anim_timeout_cb);
 }
 
 static void log_app_open_timer_cb(lv_timer_t *t)
@@ -450,12 +484,12 @@ bool log_app_create(lv_obj_t *home_screen, lv_obj_t *log_screen, const LogAppCon
                                                start_y + (box_h + gap_y) * 1,
                                                box_w,
                                                box_h);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F1, "F1", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 0, box_w, box_h, 0, 4095);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F2, "F2", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 0, box_w, box_h, 0, 4095);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F3, "F3", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 0, box_w, box_h, 0, 4095);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_F1, "F1", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_F2, "F2", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_F3, "F3", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
    
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F4, "F4", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 1, box_w, box_h, 0, 4095);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F5, "F5", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 1, box_w, box_h, 0, 4095);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_F4, "F4", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 1, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
+    create_sensor_chart_box(s_log_screen, SENSOR_CH_F5, "F5", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 1, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
     
     create_sensor_chart_box(s_log_screen, SENSOR_CH_AY, "AY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
     create_sensor_chart_box(s_log_screen, SENSOR_CH_AZ, "AZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
@@ -499,17 +533,17 @@ void log_app_request_close(void)
     start_close_to_home_animation();
 }
 
-void log_app_set_flex_values(const uint16_t *values, size_t count)
+void log_app_set_flex_values(const float *values, size_t count)
 {
     if (values == NULL || count < 5) {
         return;
     }
 
-    sensor_chart_push_value(SENSOR_CH_F1, clamp_i32((int32_t)values[0], 0, 4095));
-    sensor_chart_push_value(SENSOR_CH_F2, clamp_i32((int32_t)values[1], 0, 4095));
-    sensor_chart_push_value(SENSOR_CH_F3, clamp_i32((int32_t)values[2], 0, 4095));
-    sensor_chart_push_value(SENSOR_CH_F4, clamp_i32((int32_t)values[3], 0, 4095));
-    sensor_chart_push_value(SENSOR_CH_F5, clamp_i32((int32_t)values[4], 0, 4095));
+    sensor_chart_push_value(SENSOR_CH_F1, clamp_i32((int32_t)(values[0] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
+    sensor_chart_push_value(SENSOR_CH_F2, clamp_i32((int32_t)(values[1] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
+    sensor_chart_push_value(SENSOR_CH_F3, clamp_i32((int32_t)(values[2] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
+    sensor_chart_push_value(SENSOR_CH_F4, clamp_i32((int32_t)(values[3] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
+    sensor_chart_push_value(SENSOR_CH_F5, clamp_i32((int32_t)(values[4] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
 }
 
 void log_app_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)

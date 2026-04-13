@@ -269,7 +269,7 @@ static bool run_inference_once()
                                  expected_label,
                                  infer_us);
 
-
+    if (s_inference_count % 10 == 0 || s_cfg.log_each_sample) {
     ESP_LOGI(TAG,
                 "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
                 s_inference_count,
@@ -277,7 +277,7 @@ static bool run_inference_once()
                 expected_label,
                 accuracy,
                 infer_us);
-    
+    }
     ++s_inference_count;
     return true;
 }

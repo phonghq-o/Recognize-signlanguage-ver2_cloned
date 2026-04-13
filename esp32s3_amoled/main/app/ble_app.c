@@ -22,6 +22,7 @@ static bool s_ble_transitioning = false;
 static lv_timer_t *s_ble_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
 static bool s_close_anim_running = false;
+static lv_timer_t *s_close_anim_timeout_timer = NULL;
 static int16_t s_icon_x = 12;
 static int16_t s_icon_y = 234;
 static int16_t s_icon_w = 168;
@@ -39,6 +40,7 @@ static void close_anim_set_y(void *obj, int32_t value);
 static void close_anim_set_w(void *obj, int32_t value);
 static void close_anim_set_h(void *obj, int32_t value);
 static void close_anim_cleanup(lv_anim_t *a);
+static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
 
 static void ble_open_event_cb(lv_event_t *e)
@@ -119,11 +121,25 @@ static void close_anim_set_h(void *obj, int32_t value)
 static void close_anim_cleanup(lv_anim_t *a)
 {
     (void)a;
+    if (s_close_anim_timeout_timer != NULL) {
+        lv_timer_del(s_close_anim_timeout_timer);
+        s_close_anim_timeout_timer = NULL;
+    }
     if (s_close_overlay != NULL) {
         lv_obj_del(s_close_overlay);
         s_close_overlay = NULL;
     }
     s_close_anim_running = false;
+}
+
+static void close_anim_timeout_cb(lv_timer_t *t)
+{
+    if (t == s_close_anim_timeout_timer) {
+        s_close_anim_timeout_timer = NULL;
+    }
+    if (s_close_anim_running) {
+        close_anim_cleanup(NULL);
+    }
 }
 
 static void start_close_to_home_animation(void)
@@ -206,8 +222,18 @@ static void start_close_to_home_animation(void)
     lv_anim_set_values(&anim_h, s_screen_h, target_h);
     lv_anim_set_time(&anim_h, 50);
     lv_anim_set_exec_cb(&anim_h, close_anim_set_h);
+    lv_anim_set_ready_cb(&anim_h, close_anim_cleanup);
     lv_anim_set_deleted_cb(&anim_h, close_anim_cleanup);
     lv_anim_start(&anim_h);
+
+    if (s_close_anim_timeout_timer != NULL) {
+        lv_timer_del(s_close_anim_timeout_timer);
+        s_close_anim_timeout_timer = NULL;
+    }
+    s_close_anim_timeout_timer = lv_timer_create_basic();
+    lv_timer_set_repeat_count(s_close_anim_timeout_timer, 1);
+    lv_timer_set_period(s_close_anim_timeout_timer, 100);
+    lv_timer_set_cb(s_close_anim_timeout_timer, close_anim_timeout_cb);
 }
 
 static void ble_refresh_timer_cb(lv_timer_t *t)

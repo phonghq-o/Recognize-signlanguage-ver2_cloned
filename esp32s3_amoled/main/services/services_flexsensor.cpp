@@ -6,12 +6,23 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "hal.h"
 #include "services_lcd.h"
 #include "services_ble_gatt.h"
 #include "services_ble_hid_mouse.h"
 
 static const char *TAG = "FLEX_SENSOR";
+
+#define FLEX_RANGE_MIN_SPAN 1
+#define FLEX_RANGE_INVALID_OUTPUT 0.0f
+#define SCALE 100.0f
+
+#define FLEX_NVS_NS "flex_calib"
+#define FLEX_NVS_KEY_MIN_VALUES "min_values"
+#define FLEX_NVS_KEY_MAX_VALUES "max_values"
+#define FLEX_NVS_KEY_HAS_MIN "has_min"
+#define FLEX_NVS_KEY_HAS_MAX "has_max"
 
 static constexpr uart_port_t FLEX_UART_PORT = UART_NUM_1;
 static constexpr int FLEX_UART_TX_PIN = 42;
@@ -24,6 +35,7 @@ static bool s_has_baseline = false;
 static uint16_t s_range_min[FLEX_SENSOR_COUNT] = {};
 static uint16_t s_range_max[FLEX_SENSOR_COUNT] = {};
 static bool s_has_range = false;
+static bool s_nvs_range_checked = false;
 static uint8_t s_mouse_buttons = 0;
 static bool s_left_pressed = false;
 static bool s_right_pressed = false;
@@ -37,6 +49,58 @@ static constexpr uint16_t FLEX_LEFT_OFF = 2450;
 static constexpr uint16_t FLEX_RIGHT_ON = 2550;
 static constexpr uint16_t FLEX_RIGHT_OFF = 2500;
 static constexpr uint8_t FLEX_DEBOUNCE_SAMPLES = 1;
+
+static bool flexsensor_try_load_range_from_nvs(void) {
+    if (s_has_range) {
+        return true;
+    }
+    if (s_nvs_range_checked) {
+        return false;
+    }
+    s_nvs_range_checked = true;
+
+    nvs_handle_t nvs_handle = 0;
+    esp_err_t ret = nvs_open(FLEX_NVS_NS, NVS_READONLY, &nvs_handle);
+    if (ret != ESP_OK) {
+        return false;
+    }
+
+    uint8_t has_min = 0;
+    uint8_t has_max = 0;
+    ret = nvs_get_u8(nvs_handle, FLEX_NVS_KEY_HAS_MIN, &has_min);
+    if (ret != ESP_OK) {
+        nvs_close(nvs_handle);
+        return false;
+    }
+    ret = nvs_get_u8(nvs_handle, FLEX_NVS_KEY_HAS_MAX, &has_max);
+    if (ret != ESP_OK || has_min == 0 || has_max == 0) {
+        nvs_close(nvs_handle);
+        return false;
+    }
+
+    size_t min_blob_size = sizeof(s_range_min);
+    size_t max_blob_size = sizeof(s_range_max);
+    ret = nvs_get_blob(nvs_handle, FLEX_NVS_KEY_MIN_VALUES, s_range_min, &min_blob_size);
+    if (ret != ESP_OK || min_blob_size != sizeof(s_range_min)) {
+        nvs_close(nvs_handle);
+        return false;
+    }
+    ret = nvs_get_blob(nvs_handle, FLEX_NVS_KEY_MAX_VALUES, s_range_max, &max_blob_size);
+    nvs_close(nvs_handle);
+    if (ret != ESP_OK || max_blob_size != sizeof(s_range_max)) {
+        return false;
+    }
+
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        if (s_range_max[i] <= s_range_min[i]) {
+            s_range_max[i] = static_cast<uint16_t>(s_range_min[i] + FLEX_RANGE_MIN_SPAN);
+        }
+    }
+
+    s_has_range = true;
+    ESP_LOGI(TAG, "Flex normalize range loaded from NVS");
+    return true;
+}
 
 bool get_latest_flex_values(uint16_t *values, size_t count) {
     if (values == nullptr || count < FLEX_SENSOR_COUNT) {
@@ -54,23 +118,6 @@ bool flexsensor_calibrate_baseline(void) {
     return true;
 }
 
-bool get_latest_flex_values_calibrated(uint16_t *values, size_t count) {
-    if (values == nullptr || count < FLEX_SENSOR_COUNT) {
-        return false;
-    }
-
-    if (!s_has_baseline) {
-        memcpy(values, s_values, sizeof(s_values));
-        return true;
-    }
-
-    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
-        uint16_t raw = s_values[i];
-        uint16_t base = s_baseline[i];
-        values[i] = (raw >= base) ? (uint16_t)(raw - base) : 0;
-    }
-    return true;
-}
 
 bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *max_values, size_t count) {
     if (min_values == nullptr || max_values == nullptr || count != FLEX_SENSOR_COUNT) {
@@ -88,6 +135,7 @@ bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *ma
     }
 
     s_has_range = true;
+    s_nvs_range_checked = true;
     ESP_LOGI(TAG,
              "Flex normalize range set: min=[%u,%u,%u,%u,%u], max=[%u,%u,%u,%u,%u]",
              s_range_min[0],
@@ -103,8 +151,26 @@ bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *ma
     return true;
 }
 
+bool flexsensor_get_min_max_range(uint16_t *min_values, uint16_t *max_values, size_t count) {
+    if (min_values == nullptr || max_values == nullptr || count < FLEX_SENSOR_COUNT) {
+        return false;
+    }
+
+    if (!s_has_range && !flexsensor_try_load_range_from_nvs()) {
+        return false;
+    }
+
+    memcpy(min_values, s_range_min, sizeof(s_range_min));
+    memcpy(max_values, s_range_max, sizeof(s_range_max));
+    return true;
+}
+
 bool get_latest_flex_values_normalized(float *values, size_t count) {
-    if (values == nullptr || count < FLEX_SENSOR_COUNT || !s_has_range) {
+    if (values == nullptr || count < FLEX_SENSOR_COUNT) {
+        return false;
+    }
+
+    if (!s_has_range && !flexsensor_try_load_range_from_nvs()) {
         return false;
     }
 
@@ -112,11 +178,11 @@ bool get_latest_flex_values_normalized(float *values, size_t count) {
         const float raw = static_cast<float>(s_values[i]);
         const float min_v = static_cast<float>(s_range_min[i]);
         const float max_v = static_cast<float>(s_range_max[i]);
-        float norm = (raw - min_v) / (max_v - min_v);
+        float norm = ((raw - min_v) / (max_v - min_v)) * 100.0f;
         if (norm < 0.0f) {
             norm = 0.0f;
-        } else if (norm > 1.0f) {
-            norm = 1.0f;
+        } else if (norm > 100.0f) {
+            norm = 100.0f;
         }
         values[i] = norm;
     }
@@ -303,6 +369,7 @@ static void uart_rx_task(void *arg) {
     const size_t payload_len = 10;
     const size_t crc_len = 2;
     uint16_t values[5] = {};
+    float scaled_values[5] = {};
     uint8_t payload[payload_len] = {};
     uint8_t crc_bytes[crc_len] = {};
     size_t payload_index = 0;
@@ -402,8 +469,9 @@ static void uart_rx_task(void *arg) {
                                     (static_cast<uint16_t>(payload[j * 2 + 1]) << 8);
                     }
                     memcpy(s_values, values, sizeof(values));
-                    lcd_service_set_flex_values(values, FLEX_SENSOR_COUNT);
-                    ble_gatt_service_update_flex(values, FLEX_SENSOR_COUNT);
+                    get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT);
+                    lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
+                    ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
                     update_mouse_buttons_from_flex(values);
                     s_valid_frame_count++;
                     s_response_received = true;

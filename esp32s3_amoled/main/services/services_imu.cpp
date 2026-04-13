@@ -93,6 +93,8 @@ static KalmanFilter1D kf_gz(R_GYRO, Q_GYRO);
 static float gyro_offset_x = 0.0f, gyro_offset_y = 0.0f, gyro_offset_z = 0.0f;
 static bool gyro_calibrated = false;
 static volatile bool s_calibration_requested = false;
+static volatile bool s_calibrating = false;
+static volatile uint32_t s_calibration_done_count = 0;
 
 static constexpr const char *IMU_NVS_NAMESPACE = "imu_cal";
 static constexpr const char *IMU_NVS_KEY_OFFSETS = "gyro_off";
@@ -238,8 +240,11 @@ static void imu_task(void *arg) {
     while (true) {
         if (s_calibration_requested) {
             s_calibration_requested = false;
+            s_calibrating = true;
             calibrate_gyro();
             save_gyro_offsets_to_nvs();
+            s_calibration_done_count++;
+            s_calibrating = false;
         }
 
         if (imu_driver_read(&sample)) {
@@ -315,4 +320,12 @@ bool imu_service_start(const ImuServiceConfig *cfg) {
 extern "C" bool imu_service_request_calibration(void) {
     s_calibration_requested = true;
     return true;
+}
+
+extern "C" bool imu_service_is_calibrating(void) {
+    return s_calibrating;
+}
+
+extern "C" uint32_t imu_service_get_calibration_done_count(void) {
+    return s_calibration_done_count;
 }
