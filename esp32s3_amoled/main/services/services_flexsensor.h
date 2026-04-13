@@ -27,6 +27,9 @@ bool flexsensor_calibrate_baseline(void);
 bool flexsensor_set_min_max_range(const uint16_t *min_values, const uint16_t *max_values, size_t count);
 bool flexsensor_get_min_max_range(uint16_t *min_values, uint16_t *max_values, size_t count);
 bool get_latest_flex_values_normalized(float *values, size_t count);
+bool flexsensor_set_click_thresholds(float left_on, float left_off, float right_on, float right_off);
+bool flexsensor_get_click_thresholds(float *left_on, float *left_off, float *right_on, float *right_off);
+bool flexsensor_save_click_thresholds(void);
 
 #ifdef __cplusplus
 }

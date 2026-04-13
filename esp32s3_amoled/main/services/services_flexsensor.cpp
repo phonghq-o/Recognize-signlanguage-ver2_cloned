@@ -23,6 +23,10 @@ static const char *TAG = "FLEX_SENSOR";
 #define FLEX_NVS_KEY_MAX_VALUES "max_values"
 #define FLEX_NVS_KEY_HAS_MIN "has_min"
 #define FLEX_NVS_KEY_HAS_MAX "has_max"
+#define FLEX_NVS_KEY_CLICK_L_ON "click_l_on"
+#define FLEX_NVS_KEY_CLICK_L_OFF "click_l_off"
+#define FLEX_NVS_KEY_CLICK_R_ON "click_r_on"
+#define FLEX_NVS_KEY_CLICK_R_OFF "click_r_off"
 
 static constexpr uart_port_t FLEX_UART_PORT = UART_NUM_1;
 static constexpr int FLEX_UART_TX_PIN = 42;
@@ -39,16 +43,166 @@ static bool s_nvs_range_checked = false;
 static uint8_t s_mouse_buttons = 0;
 static bool s_left_pressed = false;
 static bool s_right_pressed = false;
-static uint8_t s_left_above_count = 0;
-static uint8_t s_left_below_count = 0;
-static uint8_t s_right_above_count = 0;
-static uint8_t s_right_below_count = 0;
 
-static constexpr uint16_t FLEX_LEFT_ON = 2500;
-static constexpr uint16_t FLEX_LEFT_OFF = 2450;
-static constexpr uint16_t FLEX_RIGHT_ON = 2550;
-static constexpr uint16_t FLEX_RIGHT_OFF = 2500;
-static constexpr uint8_t FLEX_DEBOUNCE_SAMPLES = 1;
+static constexpr float FLEX_CLICK_THRESHOLD_MIN = 0.0f;
+static constexpr float FLEX_CLICK_THRESHOLD_MAX = 100.0f;
+static float s_flex_left_on = 65.0f;
+static float s_flex_left_off = 70.0f;
+static float s_flex_right_on = 70.0f;
+static float s_flex_right_off = 75.0f;
+static bool s_click_thresholds_nvs_checked = false;
+
+static bool flexsensor_save_click_thresholds_to_nvs(void) {
+    nvs_handle_t nvs_handle = 0;
+    esp_err_t ret = nvs_open(FLEX_NVS_NS, NVS_READWRITE, &nvs_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS open for click thresholds write failed: %s", esp_err_to_name(ret));
+        return false;
+    }
+
+    ret = nvs_set_u32(nvs_handle, FLEX_NVS_KEY_CLICK_L_ON, (uint32_t)(s_flex_left_on * 10.0f + 0.5f));
+    if (ret == ESP_OK) {
+        ret = nvs_set_u32(nvs_handle, FLEX_NVS_KEY_CLICK_L_OFF, (uint32_t)(s_flex_left_off * 10.0f + 0.5f));
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_set_u32(nvs_handle, FLEX_NVS_KEY_CLICK_R_ON, (uint32_t)(s_flex_right_on * 10.0f + 0.5f));
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_set_u32(nvs_handle, FLEX_NVS_KEY_CLICK_R_OFF, (uint32_t)(s_flex_right_off * 10.0f + 0.5f));
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_commit(nvs_handle);
+    }
+
+    nvs_close(nvs_handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS write click thresholds failed: %s", esp_err_to_name(ret));
+        return false;
+    }
+
+    return true;
+}
+
+static void flexsensor_try_load_click_thresholds_from_nvs(void) {
+    if (s_click_thresholds_nvs_checked) {
+        return;
+    }
+    s_click_thresholds_nvs_checked = true;
+
+    nvs_handle_t nvs_handle = 0;
+    esp_err_t ret = nvs_open(FLEX_NVS_NS, NVS_READONLY, &nvs_handle);
+    if (ret != ESP_OK) {
+        return;
+    }
+
+    uint32_t l_on_x10 = 0;
+    uint32_t l_off_x10 = 0;
+    uint32_t r_on_x10 = 0;
+    uint32_t r_off_x10 = 0;
+
+    ret = nvs_get_u32(nvs_handle, FLEX_NVS_KEY_CLICK_L_ON, &l_on_x10);
+    if (ret == ESP_OK) {
+        ret = nvs_get_u32(nvs_handle, FLEX_NVS_KEY_CLICK_L_OFF, &l_off_x10);
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_get_u32(nvs_handle, FLEX_NVS_KEY_CLICK_R_ON, &r_on_x10);
+    }
+    if (ret == ESP_OK) {
+        ret = nvs_get_u32(nvs_handle, FLEX_NVS_KEY_CLICK_R_OFF, &r_off_x10);
+    }
+    nvs_close(nvs_handle);
+
+    if (ret != ESP_OK) {
+        return;
+    }
+
+    const float left_on = (float)l_on_x10 / 10.0f;
+    const float left_off = (float)l_off_x10 / 10.0f;
+    const float right_on = (float)r_on_x10 / 10.0f;
+    const float right_off = (float)r_off_x10 / 10.0f;
+
+    if (left_on < FLEX_CLICK_THRESHOLD_MIN || left_on > FLEX_CLICK_THRESHOLD_MAX ||
+        left_off < FLEX_CLICK_THRESHOLD_MIN || left_off > FLEX_CLICK_THRESHOLD_MAX ||
+        right_on < FLEX_CLICK_THRESHOLD_MIN || right_on > FLEX_CLICK_THRESHOLD_MAX ||
+        right_off < FLEX_CLICK_THRESHOLD_MIN || right_off > FLEX_CLICK_THRESHOLD_MAX ||
+        left_on >= left_off || right_on >= right_off) {
+        ESP_LOGW(TAG, "Stored click thresholds invalid, using defaults");
+        return;
+    }
+
+    s_flex_left_on = left_on;
+    s_flex_left_off = left_off;
+    s_flex_right_on = right_on;
+    s_flex_right_off = right_off;
+    ESP_LOGI(TAG,
+             "Loaded click thresholds from NVS: L(on=%.1f off=%.1f), R(on=%.1f off=%.1f)",
+             s_flex_left_on,
+             s_flex_left_off,
+             s_flex_right_on,
+             s_flex_right_off);
+}
+
+class KalmanFilter1D {
+private:
+    float R;
+    float Q;
+    float P;
+    float P_init;
+    float X;
+    bool initialized;
+
+public:
+    KalmanFilter1D(float r_measure, float q_process, float p_init = 3.0f)
+        : R(r_measure), Q(q_process), P(p_init), P_init(p_init), X(0.0f), initialized(false) {}
+
+    float update(float measurement) {
+        if (!initialized) {
+            X = measurement;
+            initialized = true;
+            return X;
+        }
+
+        P = P + Q;
+        float K = P / (P + R);
+        X = X + K * (measurement - X);
+        P = (1.0f - K) * P;
+        return X;
+    }
+};
+
+static constexpr float FLEX_KALMAN_R = 5.0f;
+static constexpr float FLEX_KALMAN_Q = 1.5f;
+static constexpr float FLEX_KALMAN_P_INIT = 3.0f;
+
+static KalmanFilter1D s_flex_kf_f1(FLEX_KALMAN_R, FLEX_KALMAN_Q, FLEX_KALMAN_P_INIT);
+static KalmanFilter1D s_flex_kf_f2(FLEX_KALMAN_R, FLEX_KALMAN_Q, FLEX_KALMAN_P_INIT);
+static KalmanFilter1D s_flex_kf_f3(FLEX_KALMAN_R, FLEX_KALMAN_Q, FLEX_KALMAN_P_INIT);
+static KalmanFilter1D s_flex_kf_f4(FLEX_KALMAN_R, FLEX_KALMAN_Q, FLEX_KALMAN_P_INIT);
+static KalmanFilter1D s_flex_kf_f5(FLEX_KALMAN_R, FLEX_KALMAN_Q, FLEX_KALMAN_P_INIT);
+
+static KalmanFilter1D *const s_flex_kf[FLEX_SENSOR_COUNT] = {
+    &s_flex_kf_f1,
+    &s_flex_kf_f2,
+    &s_flex_kf_f3,
+    &s_flex_kf_f4,
+    &s_flex_kf_f5,
+};
+
+static void flexsensor_filter_raw_values(const uint16_t *raw_values, uint16_t *filtered_values) {
+    if (raw_values == nullptr || filtered_values == nullptr) {
+        return;
+    }
+
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        float filtered = s_flex_kf[i]->update(static_cast<float>(raw_values[i]));
+        if (filtered < 0.0f) {
+            filtered = 0.0f;
+        } else if (filtered > 65535.0f) {
+            filtered = 65535.0f;
+        }
+        filtered_values[i] = static_cast<uint16_t>(filtered + 0.5f);
+    }
+}
 
 static bool flexsensor_try_load_range_from_nvs(void) {
     if (s_has_range) {
@@ -189,41 +343,80 @@ bool get_latest_flex_values_normalized(float *values, size_t count) {
     return true;
 }
 
-static void update_mouse_buttons_from_flex(const uint16_t *values) {
+bool flexsensor_set_click_thresholds(float left_on, float left_off, float right_on, float right_off) {
+    flexsensor_try_load_click_thresholds_from_nvs();
+
+    if (left_on < FLEX_CLICK_THRESHOLD_MIN || left_on > FLEX_CLICK_THRESHOLD_MAX ||
+        left_off < FLEX_CLICK_THRESHOLD_MIN || left_off > FLEX_CLICK_THRESHOLD_MAX ||
+        right_on < FLEX_CLICK_THRESHOLD_MIN || right_on > FLEX_CLICK_THRESHOLD_MAX ||
+        right_off < FLEX_CLICK_THRESHOLD_MIN || right_off > FLEX_CLICK_THRESHOLD_MAX) {
+        return false;
+    }
+
+    if (left_on >= left_off || right_on >= right_off) {
+        return false;
+    }
+
+    s_flex_left_on = left_on;
+    s_flex_left_off = left_off;
+    s_flex_right_on = right_on;
+    s_flex_right_off = right_off;
+    ESP_LOGI(TAG,
+             "Flex click thresholds set: L(on=%.1f off=%.1f), R(on=%.1f off=%.1f)",
+             s_flex_left_on,
+             s_flex_left_off,
+             s_flex_right_on,
+             s_flex_right_off);
+    return true;
+}
+
+bool flexsensor_get_click_thresholds(float *left_on, float *left_off, float *right_on, float *right_off) {
+    flexsensor_try_load_click_thresholds_from_nvs();
+
+    if (left_on == nullptr || left_off == nullptr || right_on == nullptr || right_off == nullptr) {
+        return false;
+    }
+
+    *left_on = s_flex_left_on;
+    *left_off = s_flex_left_off;
+    *right_on = s_flex_right_on;
+    *right_off = s_flex_right_off;
+    return true;
+}
+
+bool flexsensor_save_click_thresholds(void) {
+    flexsensor_try_load_click_thresholds_from_nvs();
+    return flexsensor_save_click_thresholds_to_nvs();
+}
+
+static void update_mouse_buttons_from_flex(const float *values) {
+    flexsensor_try_load_click_thresholds_from_nvs();
+
     if (values == nullptr || FLEX_SENSOR_COUNT < 4) {
         return;
     }
 
-    const uint16_t left_value = values[0];
-    const uint16_t right_value = values[1];
+    const float left_value = values[1];
+    const float right_value = values[2];
 
-    const bool left_above = left_value >= FLEX_LEFT_ON;
-    const bool left_below = left_value <= FLEX_LEFT_OFF;
-    const bool right_above = right_value >= FLEX_RIGHT_ON;
-    const bool right_below = right_value <= FLEX_RIGHT_OFF;
-
-    s_left_above_count = left_above ? (uint8_t)(s_left_above_count + 1) : 0;
-    s_left_below_count = left_below ? (uint8_t)(s_left_below_count + 1) : 0;
-    s_right_above_count = right_above ? (uint8_t)(s_right_above_count + 1) : 0;
-    s_right_below_count = right_below ? (uint8_t)(s_right_below_count + 1) : 0;
+    const bool left_above = left_value <= s_flex_left_on;
+    const bool left_below = left_value >= s_flex_left_off;
+    const bool right_above = right_value <= s_flex_right_on;
+    const bool right_below = right_value >= s_flex_right_off;
 
     bool next_left = s_left_pressed;
     bool next_right = s_right_pressed;
 
-    if (!s_left_pressed && s_left_above_count >= FLEX_DEBOUNCE_SAMPLES) {
+    if (!s_left_pressed && left_above) {
         next_left = true;
-        s_left_above_count = 0;
-    } else if (s_left_pressed && s_left_below_count >= FLEX_DEBOUNCE_SAMPLES) {
+    } else if (s_left_pressed && left_below) {
         next_left = false;
-        s_left_below_count = 0;
     }
 
-    if (!s_right_pressed && s_right_above_count >= FLEX_DEBOUNCE_SAMPLES) {
+    if (!s_right_pressed && right_above) {
         next_right = true;
-        s_right_above_count = 0;
-    } else if (s_right_pressed && s_right_below_count >= FLEX_DEBOUNCE_SAMPLES) {
+    } else if (s_right_pressed && right_below) {
         next_right = false;
-        s_right_below_count = 0;
     }
 
     if (next_left == s_left_pressed && next_right == s_right_pressed) {
@@ -368,7 +561,8 @@ static void uart_rx_task(void *arg) {
 
     const size_t payload_len = 10;
     const size_t crc_len = 2;
-    uint16_t values[5] = {};
+    uint16_t raw_values[5] = {};
+    uint16_t filtered_values[5] = {};
     float scaled_values[5] = {};
     uint8_t payload[payload_len] = {};
     uint8_t crc_bytes[crc_len] = {};
@@ -465,14 +659,16 @@ static void uart_rx_task(void *arg) {
                     }
 
                     for (size_t j = 0; j < FLEX_SENSOR_COUNT; ++j) {
-                        values[j] = static_cast<uint16_t>(payload[j * 2]) |
-                                    (static_cast<uint16_t>(payload[j * 2 + 1]) << 8);
+                        raw_values[j] = static_cast<uint16_t>(payload[j * 2]) |
+                                        (static_cast<uint16_t>(payload[j * 2 + 1]) << 8);
                     }
-                    memcpy(s_values, values, sizeof(values));
-                    get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT);
-                    lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
-                    ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
-                    update_mouse_buttons_from_flex(values);
+                    flexsensor_filter_raw_values(raw_values, filtered_values);
+                    memcpy(s_values, filtered_values, sizeof(filtered_values));
+                    if (get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT)) {
+                        lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
+                        ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
+                        update_mouse_buttons_from_flex(scaled_values);
+                    }
                     s_valid_frame_count++;
                     s_response_received = true;
                 }
@@ -527,6 +723,8 @@ bool flex_uart_service_update_values(const uint16_t *values, size_t count) {
         return false;
     }
 
-    memcpy(s_values, values, sizeof(s_values));
+    uint16_t filtered_values[FLEX_SENSOR_COUNT] = {};
+    flexsensor_filter_raw_values(values, filtered_values);
+    memcpy(s_values, filtered_values, sizeof(s_values));
     return true;
 }

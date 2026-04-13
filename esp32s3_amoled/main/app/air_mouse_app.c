@@ -4,6 +4,7 @@
 
 #include "services_ble_gatt.h"
 #include "services_ble_mode.h"
+#include "services_flexsensor.h"
 #include "esp_log.h"
 
 static const char *TAG = "AIR_MOUSE_APP";
@@ -19,7 +20,26 @@ static lv_obj_t *s_toggle_switch = NULL;
 static lv_obj_t *s_left_btn = NULL;
 static lv_obj_t *s_right_btn = NULL;
 static lv_obj_t *s_scroll_slider = NULL;
+static lv_obj_t *s_thresh_left_on_slider = NULL;
+static lv_obj_t *s_thresh_left_off_slider = NULL;
+static lv_obj_t *s_thresh_right_on_slider = NULL;
+static lv_obj_t *s_thresh_right_off_slider = NULL;
+static lv_obj_t *s_thresh_left_on_value = NULL;
+static lv_obj_t *s_thresh_left_off_value = NULL;
+static lv_obj_t *s_thresh_right_on_value = NULL;
+static lv_obj_t *s_thresh_right_off_value = NULL;
+static lv_obj_t *s_scale_slider = NULL;
+static lv_obj_t *s_scale_value = NULL;
 static bool s_syncing_switch = false;
+static bool s_syncing_thresholds = false;
+static bool s_syncing_scale = false;
+static float s_threshold_left_on = 65.0f;
+static float s_threshold_left_off = 70.0f;
+static float s_threshold_right_on = 70.0f;
+static float s_threshold_right_off = 75.0f;
+static float s_live_flex_left = 0.0f;
+static float s_live_flex_right = 0.0f;
+static float s_sensitivity_scale = 0.05f;
 static bool s_transitioning = false;
 static lv_timer_t *s_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
@@ -40,6 +60,8 @@ static void air_mouse_refresh_timer_cb(lv_timer_t *t);
 static void air_mouse_toggle_event_cb(lv_event_t *e);
 static void air_mouse_button_event_cb(lv_event_t *e);
 static void air_mouse_scroll_event_cb(lv_event_t *e);
+static void air_mouse_threshold_event_cb(lv_event_t *e);
+static void air_mouse_scale_event_cb(lv_event_t *e);
 static void icon_anim_set_zoom(void *obj, int32_t value);
 static void close_anim_set_x(void *obj, int32_t value);
 static void close_anim_set_y(void *obj, int32_t value);
@@ -49,6 +71,50 @@ static void close_anim_cleanup(lv_anim_t *a);
 static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
 static void air_mouse_set_status(const BleHidMouseStatus *status);
+static void air_mouse_update_threshold_labels(void);
+static void air_mouse_sync_button_visuals(uint8_t buttons);
+
+static void air_mouse_sync_button_visuals(uint8_t buttons)
+{
+    if (s_left_btn != NULL) {
+        if ((buttons & 0x01U) != 0U) {
+            lv_obj_add_state(s_left_btn, LV_STATE_CHECKED);
+        } else {
+            lv_obj_clear_state(s_left_btn, LV_STATE_CHECKED);
+        }
+    }
+
+    if (s_right_btn != NULL) {
+        if ((buttons & 0x02U) != 0U) {
+            lv_obj_add_state(s_right_btn, LV_STATE_CHECKED);
+        } else {
+            lv_obj_clear_state(s_right_btn, LV_STATE_CHECKED);
+        }
+    }
+}
+
+static void air_mouse_update_threshold_labels(void)
+{
+    int32_t left_on_i = (int32_t)(s_threshold_left_on + 0.5f);
+    int32_t left_off_i = (int32_t)(s_threshold_left_off + 0.5f);
+    int32_t right_on_i = (int32_t)(s_threshold_right_on + 0.5f);
+    int32_t right_off_i = (int32_t)(s_threshold_right_off + 0.5f);
+    int32_t live_left_i = (int32_t)(s_live_flex_left + 0.5f);
+    int32_t live_right_i = (int32_t)(s_live_flex_right + 0.5f);
+
+    if (s_thresh_left_on_value != NULL) {
+        lv_label_set_text_fmt(s_thresh_left_on_value, "%ld|%ld", (long)left_on_i, (long)live_left_i);
+    }
+    if (s_thresh_left_off_value != NULL) {
+        lv_label_set_text_fmt(s_thresh_left_off_value, "%ld|%ld", (long)left_off_i, (long)live_left_i);
+    }
+    if (s_thresh_right_on_value != NULL) {
+        lv_label_set_text_fmt(s_thresh_right_on_value, "%ld|%ld", (long)right_on_i, (long)live_right_i);
+    }
+    if (s_thresh_right_off_value != NULL) {
+        lv_label_set_text_fmt(s_thresh_right_off_value, "%ld|%ld", (long)right_off_i, (long)live_right_i);
+    }
+}
 
 static void air_mouse_open_event_cb(lv_event_t *e)
 {
@@ -252,6 +318,34 @@ static void air_mouse_refresh_timer_cb(lv_timer_t *t)
     if (ble_hid_mouse_get_status(&status)) {
         air_mouse_set_status(&status);
     }
+
+    float flex_values[FLEX_SENSOR_COUNT] = {0};
+    if (get_latest_flex_values_normalized(flex_values, FLEX_SENSOR_COUNT)) {
+        s_live_flex_left = flex_values[1];
+        s_live_flex_right = flex_values[2];
+        air_mouse_update_threshold_labels();
+    }
+
+    float scale_now = 0.0f;
+    if (ble_hid_mouse_get_sensitivity_scale(&scale_now)) {
+        s_sensitivity_scale = scale_now;
+        if (s_scale_slider != NULL) {
+            int slider_value = (int)(scale_now * 1000.0f + 0.5f);
+            if (slider_value < 1) {
+                slider_value = 1;
+            } else if (slider_value > 100) {
+                slider_value = 100;
+            }
+
+            s_syncing_scale = true;
+            lv_slider_set_value(s_scale_slider, slider_value, LV_ANIM_OFF);
+            s_syncing_scale = false;
+
+            if (s_scale_value != NULL) {
+                lv_label_set_text_fmt(s_scale_value, "0.%03d", slider_value);
+            }
+        }
+    }
 }
 
 static void air_mouse_toggle_event_cb(lv_event_t *e)
@@ -290,10 +384,12 @@ static void air_mouse_button_event_cb(lv_event_t *e)
         s_button_state |= (uint8_t)mask;
         ESP_LOGI(TAG, "LCD: button press mask=0x%02X", (unsigned)mask);
         ble_hid_mouse_set_buttons(s_button_state);
+        air_mouse_sync_button_visuals(s_button_state);
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
         s_button_state &= (uint8_t)(~mask);
         ESP_LOGI(TAG, "LCD: button release mask=0x%02X", (unsigned)mask);
         ble_hid_mouse_set_buttons(s_button_state);
+        air_mouse_sync_button_visuals(s_button_state);
     }
 }
 
@@ -318,6 +414,92 @@ static void air_mouse_scroll_event_cb(lv_event_t *e)
 
     s_scroll_last = 0;
     lv_slider_set_value(s_scroll_slider, 0, LV_ANIM_OFF);
+}
+
+static void air_mouse_threshold_event_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (s_syncing_thresholds) {
+        return;
+    }
+
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+        return;
+    }
+
+    if (s_thresh_left_on_slider == NULL || s_thresh_left_off_slider == NULL ||
+        s_thresh_right_on_slider == NULL || s_thresh_right_off_slider == NULL) {
+        return;
+    }
+
+    int left_on_i = lv_slider_get_value(s_thresh_left_on_slider);
+    int left_off_i = lv_slider_get_value(s_thresh_left_off_slider);
+    int right_on_i = lv_slider_get_value(s_thresh_right_on_slider);
+    int right_off_i = lv_slider_get_value(s_thresh_right_off_slider);
+
+    if (left_on_i >= left_off_i) {
+        left_off_i = left_on_i + 1;
+        if (left_off_i > 100) {
+            left_off_i = 100;
+            left_on_i = 99;
+            lv_slider_set_value(s_thresh_left_on_slider, left_on_i, LV_ANIM_OFF);
+        }
+        lv_slider_set_value(s_thresh_left_off_slider, left_off_i, LV_ANIM_OFF);
+    }
+
+    if (right_on_i >= right_off_i) {
+        right_off_i = right_on_i + 1;
+        if (right_off_i > 100) {
+            right_off_i = 100;
+            right_on_i = 99;
+            lv_slider_set_value(s_thresh_right_on_slider, right_on_i, LV_ANIM_OFF);
+        }
+        lv_slider_set_value(s_thresh_right_off_slider, right_off_i, LV_ANIM_OFF);
+    }
+
+    float left_on = (float)left_on_i;
+    float left_off = (float)left_off_i;
+    float right_on = (float)right_on_i;
+    float right_off = (float)right_off_i;
+
+    if (flexsensor_set_click_thresholds(left_on, left_off, right_on, right_off)) {
+        s_threshold_left_on = left_on;
+        s_threshold_left_off = left_off;
+        s_threshold_right_on = right_on;
+        s_threshold_right_off = right_off;
+        air_mouse_update_threshold_labels();
+
+        if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+            flexsensor_save_click_thresholds();
+        }
+    }
+}
+
+static void air_mouse_scale_event_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    if (s_syncing_scale || s_scale_slider == NULL) {
+        return;
+    }
+
+    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+        return;
+    }
+
+    int slider_value = lv_slider_get_value(s_scale_slider);
+    float next_scale = (float)slider_value / 1000.0f;
+    if (!ble_hid_mouse_set_sensitivity_scale(next_scale)) {
+        return;
+    }
+
+    s_sensitivity_scale = next_scale;
+    if (s_scale_value != NULL) {
+        lv_label_set_text_fmt(s_scale_value, "0.%03d", slider_value);
+    }
+
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        ble_hid_mouse_save_sensitivity_scale();
+    }
 }
 
 bool air_mouse_app_create(lv_obj_t *home_screen, lv_obj_t *air_mouse_screen, const AirMouseAppConfig *cfg)
@@ -396,8 +578,8 @@ bool air_mouse_app_create(lv_obj_t *home_screen, lv_obj_t *air_mouse_screen, con
     lv_obj_align(s_toggle_label, LV_ALIGN_TOP_LEFT, 8, 96);
 
     s_toggle_switch = lv_switch_create(info_box);
-    lv_obj_set_size(s_toggle_switch, 96, 54);
-    lv_obj_align(s_toggle_switch, LV_ALIGN_TOP_RIGHT, -10, 86);
+    lv_obj_set_size(s_toggle_switch, 96, 30);
+    lv_obj_align(s_toggle_switch, LV_ALIGN_TOP_RIGHT, -10, 6);
     lv_obj_set_style_bg_color(s_toggle_switch, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_toggle_switch, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(s_toggle_switch, lv_color_white(), LV_PART_MAIN);
@@ -409,16 +591,18 @@ bool air_mouse_app_create(lv_obj_t *home_screen, lv_obj_t *air_mouse_screen, con
     lv_obj_move_foreground(s_toggle_switch);
     lv_obj_add_event_cb(s_toggle_switch, air_mouse_toggle_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-    lv_obj_t *buttons_label = lv_label_create(info_box);
-    lv_label_set_text(buttons_label, "Buttons");
-    lv_obj_set_style_text_color(buttons_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(buttons_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(buttons_label, LV_ALIGN_TOP_LEFT, 8, 150);
+    // lv_obj_t *buttons_label = lv_label_create(info_box);
+    // lv_label_set_text(buttons_label, "Buttons");
+    // lv_obj_set_style_text_color(buttons_label, lv_color_white(), LV_PART_MAIN);
+    // lv_obj_set_style_text_font(buttons_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    // lv_obj_align(buttons_label, LV_ALIGN_TOP_LEFT, 8, 130);
 
     s_left_btn = lv_btn_create(info_box);
     lv_obj_set_size(s_left_btn, 120, 48);
-    lv_obj_align(s_left_btn, LV_ALIGN_TOP_LEFT, 8, 176);
+    lv_obj_align(s_left_btn, LV_ALIGN_TOP_LEFT, 8, 136);
     lv_obj_set_style_bg_color(s_left_btn, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_left_btn, lv_color_white(), LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(s_left_btn, LV_OPA_30, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_border_color(s_left_btn, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_border_width(s_left_btn, 2, LV_PART_MAIN);
     lv_obj_set_style_radius(s_left_btn, 6, LV_PART_MAIN);
@@ -433,8 +617,10 @@ bool air_mouse_app_create(lv_obj_t *home_screen, lv_obj_t *air_mouse_screen, con
 
     s_right_btn = lv_btn_create(info_box);
     lv_obj_set_size(s_right_btn, 120, 48);
-    lv_obj_align(s_right_btn, LV_ALIGN_TOP_LEFT, 140, 176);
+    lv_obj_align(s_right_btn, LV_ALIGN_TOP_LEFT, 140, 136);
     lv_obj_set_style_bg_color(s_right_btn, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_right_btn, lv_color_white(), LV_PART_MAIN | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(s_right_btn, LV_OPA_30, LV_PART_MAIN | LV_STATE_CHECKED);
     lv_obj_set_style_border_color(s_right_btn, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_border_width(s_right_btn, 2, LV_PART_MAIN);
     lv_obj_set_style_radius(s_right_btn, 6, LV_PART_MAIN);
@@ -451,28 +637,146 @@ bool air_mouse_app_create(lv_obj_t *home_screen, lv_obj_t *air_mouse_screen, con
     lv_label_set_text(scroll_label, "Scroll");
     lv_obj_set_style_text_color(scroll_label, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_text_font(scroll_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(scroll_label, LV_ALIGN_TOP_RIGHT, -12, 150);
+    lv_obj_align(scroll_label, LV_ALIGN_TOP_RIGHT, -5, 50);
 
-    s_scroll_slider = lv_slider_create(info_box);
-    lv_slider_set_range(s_scroll_slider, -10, 10);
-    lv_slider_set_value(s_scroll_slider, 0, LV_ANIM_OFF);
-    lv_obj_set_size(s_scroll_slider, 32, 120);
-    lv_obj_align(s_scroll_slider, LV_ALIGN_TOP_RIGHT, -16, 176);
-    lv_obj_set_style_bg_color(s_scroll_slider, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_border_color(s_scroll_slider, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_scroll_slider, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_scroll_slider, lv_color_white(), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(s_scroll_slider, LV_OPA_30, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(s_scroll_slider, lv_color_white(), LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(s_scroll_slider, LV_OPA_COVER, LV_PART_KNOB);
-    lv_obj_add_event_cb(s_scroll_slider, air_mouse_scroll_event_cb, LV_EVENT_RELEASED, NULL);
+    // s_scroll_slider = lv_slider_create(info_box);
+    // lv_slider_set_range(s_scroll_slider, -10, 10);
+    // lv_slider_set_value(s_scroll_slider, 0, LV_ANIM_OFF);
+    // lv_obj_set_size(s_scroll_slider, 20, 120);
+    // lv_obj_align(s_scroll_slider, LV_ALIGN_TOP_RIGHT, -16, 136);
+    // lv_obj_set_style_bg_color(s_scroll_slider, lv_color_black(), LV_PART_MAIN);
+    // lv_obj_set_style_border_color(s_scroll_slider, lv_color_white(), LV_PART_MAIN);
+    // lv_obj_set_style_border_width(s_scroll_slider, 2, LV_PART_MAIN);
+    // lv_obj_set_style_bg_color(s_scroll_slider, lv_color_white(), LV_PART_INDICATOR);
+    // lv_obj_set_style_bg_opa(s_scroll_slider, LV_OPA_30, LV_PART_INDICATOR);
+    // lv_obj_set_style_bg_color(s_scroll_slider, lv_color_white(), LV_PART_KNOB);
+    // lv_obj_set_style_bg_opa(s_scroll_slider, LV_OPA_COVER, LV_PART_KNOB);
+    // lv_obj_add_event_cb(s_scroll_slider, air_mouse_scroll_event_cb, LV_EVENT_RELEASED, NULL);
+
+    lv_obj_t *threshold_title = lv_label_create(info_box);
+    lv_label_set_text(threshold_title, "Click Threshold (normalized)");
+    lv_obj_set_style_text_color(threshold_title, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(threshold_title, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(threshold_title, LV_ALIGN_TOP_LEFT, 8, 206);
+
+    lv_obj_t *left_on_label = lv_label_create(info_box);
+    lv_label_set_text(left_on_label, "L ON");
+    lv_obj_set_style_text_color(left_on_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(left_on_label, LV_ALIGN_TOP_LEFT, 8, 232);
+
+    s_thresh_left_on_slider = lv_slider_create(info_box);
+    lv_slider_set_range(s_thresh_left_on_slider, 0, 100);
+    lv_obj_set_size(s_thresh_left_on_slider, 184, 20);
+    lv_obj_align(s_thresh_left_on_slider, LV_ALIGN_TOP_LEFT, 54, 232);
+    lv_obj_add_event_cb(s_thresh_left_on_slider, air_mouse_threshold_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_thresh_left_on_slider, air_mouse_threshold_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_thresh_left_on_slider, air_mouse_threshold_event_cb, LV_EVENT_PRESS_LOST, NULL);
+
+    s_thresh_left_on_value = lv_label_create(info_box);
+    lv_obj_set_style_text_color(s_thresh_left_on_value, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_thresh_left_on_value, LV_ALIGN_TOP_LEFT, 244, 232);
+
+    lv_obj_t *left_off_label = lv_label_create(info_box);
+    lv_label_set_text(left_off_label, "L OFF");
+    lv_obj_set_style_text_color(left_off_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(left_off_label, LV_ALIGN_TOP_LEFT, 8, 258);
+
+    s_thresh_left_off_slider = lv_slider_create(info_box);
+    lv_slider_set_range(s_thresh_left_off_slider, 0, 100);
+    lv_obj_set_size(s_thresh_left_off_slider, 184, 20);
+    lv_obj_align(s_thresh_left_off_slider, LV_ALIGN_TOP_LEFT, 54, 258);
+    lv_obj_add_event_cb(s_thresh_left_off_slider, air_mouse_threshold_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_thresh_left_off_slider, air_mouse_threshold_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_thresh_left_off_slider, air_mouse_threshold_event_cb, LV_EVENT_PRESS_LOST, NULL);
+
+    s_thresh_left_off_value = lv_label_create(info_box);
+    lv_obj_set_style_text_color(s_thresh_left_off_value, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_thresh_left_off_value, LV_ALIGN_TOP_LEFT, 244, 258);
+
+    lv_obj_t *right_on_label = lv_label_create(info_box);
+    lv_label_set_text(right_on_label, "R ON");
+    lv_obj_set_style_text_color(right_on_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(right_on_label, LV_ALIGN_TOP_LEFT, 8, 284);
+
+    s_thresh_right_on_slider = lv_slider_create(info_box);
+    lv_slider_set_range(s_thresh_right_on_slider, 0, 100);
+    lv_obj_set_size(s_thresh_right_on_slider, 184, 20);
+    lv_obj_align(s_thresh_right_on_slider, LV_ALIGN_TOP_LEFT, 54, 284);
+    lv_obj_add_event_cb(s_thresh_right_on_slider, air_mouse_threshold_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_thresh_right_on_slider, air_mouse_threshold_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_thresh_right_on_slider, air_mouse_threshold_event_cb, LV_EVENT_PRESS_LOST, NULL);
+
+    s_thresh_right_on_value = lv_label_create(info_box);
+    lv_obj_set_style_text_color(s_thresh_right_on_value, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_thresh_right_on_value, LV_ALIGN_TOP_LEFT, 244, 284);
+
+    lv_obj_t *right_off_label = lv_label_create(info_box);
+    lv_label_set_text(right_off_label, "R OFF");
+    lv_obj_set_style_text_color(right_off_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(right_off_label, LV_ALIGN_TOP_LEFT, 8, 310);
+
+    s_thresh_right_off_slider = lv_slider_create(info_box);
+    lv_slider_set_range(s_thresh_right_off_slider, 0, 100);
+    lv_obj_set_size(s_thresh_right_off_slider, 184, 20);
+    lv_obj_align(s_thresh_right_off_slider, LV_ALIGN_TOP_LEFT, 54, 310);
+    lv_obj_add_event_cb(s_thresh_right_off_slider, air_mouse_threshold_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_thresh_right_off_slider, air_mouse_threshold_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_thresh_right_off_slider, air_mouse_threshold_event_cb, LV_EVENT_PRESS_LOST, NULL);
+
+    s_thresh_right_off_value = lv_label_create(info_box);
+    lv_obj_set_style_text_color(s_thresh_right_off_value, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_thresh_right_off_value, LV_ALIGN_TOP_LEFT, 244, 310);
+
+    lv_obj_t *scale_label = lv_label_create(info_box);
+    lv_label_set_text(scale_label, "Scale");
+    lv_obj_set_style_text_color(scale_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(scale_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(scale_label, LV_ALIGN_TOP_LEFT, 8, 336);
+
+    s_scale_slider = lv_slider_create(info_box);
+    lv_slider_set_range(s_scale_slider, 1, 100);
+    lv_obj_set_size(s_scale_slider, 184, 20);
+    lv_obj_align(s_scale_slider, LV_ALIGN_TOP_LEFT, 54, 336);
+    lv_obj_add_event_cb(s_scale_slider, air_mouse_scale_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_scale_slider, air_mouse_scale_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(s_scale_slider, air_mouse_scale_event_cb, LV_EVENT_PRESS_LOST, NULL);
+
+    s_scale_value = lv_label_create(info_box);
+    lv_obj_set_style_text_color(s_scale_value, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_scale_value, LV_ALIGN_TOP_LEFT, 244, 336);
+
+    if (flexsensor_get_click_thresholds(&s_threshold_left_on,
+                                        &s_threshold_left_off,
+                                        &s_threshold_right_on,
+                                        &s_threshold_right_off)) {
+        s_syncing_thresholds = true;
+        lv_slider_set_value(s_thresh_left_on_slider, (int16_t)s_threshold_left_on, LV_ANIM_OFF);
+        lv_slider_set_value(s_thresh_left_off_slider, (int16_t)s_threshold_left_off, LV_ANIM_OFF);
+        lv_slider_set_value(s_thresh_right_on_slider, (int16_t)s_threshold_right_on, LV_ANIM_OFF);
+        lv_slider_set_value(s_thresh_right_off_slider, (int16_t)s_threshold_right_off, LV_ANIM_OFF);
+        s_syncing_thresholds = false;
+    }
+    air_mouse_update_threshold_labels();
+
+    if (ble_hid_mouse_get_sensitivity_scale(&s_sensitivity_scale)) {
+        int scale_slider = (int)(s_sensitivity_scale * 1000.0f + 0.5f);
+        if (scale_slider < 1) {
+            scale_slider = 1;
+        } else if (scale_slider > 100) {
+            scale_slider = 100;
+        }
+        s_syncing_scale = true;
+        lv_slider_set_value(s_scale_slider, scale_slider, LV_ANIM_OFF);
+        s_syncing_scale = false;
+        lv_label_set_text_fmt(s_scale_value, "0.%03d", scale_slider);
+    }
 
     BleHidMouseStatus status = {0};
     if (ble_hid_mouse_get_status(&status)) {
         air_mouse_set_status(&status);
     }
 
-    lv_timer_t *refresh_timer = lv_timer_create(air_mouse_refresh_timer_cb, 1000, NULL);
+    lv_timer_t *refresh_timer = lv_timer_create(air_mouse_refresh_timer_cb, 100, NULL);
     if (refresh_timer != NULL) {
         lv_timer_ready(refresh_timer);
     }
@@ -530,4 +834,7 @@ static void air_mouse_set_status(const BleHidMouseStatus *status)
         }
         s_syncing_switch = false;
     }
+
+    s_button_state = status->buttons;
+    air_mouse_sync_button_visuals(status->buttons);
 }

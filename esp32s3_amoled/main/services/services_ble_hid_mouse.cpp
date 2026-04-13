@@ -16,6 +16,7 @@
 #include "esp_hidd_gatts.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "services_flexsensor.h"
 
 #if CONFIG_BT_BLE_ENABLED
@@ -33,8 +34,65 @@ static bool s_enabled = false;
 static bool s_advertising = false;
 static uint8_t s_buttons = 0;
 static bool s_gap_inited = false;
+static float scale_sen = 0.05f;
+static constexpr float SCALE_SEN_MIN = 0.001f;
+static constexpr float SCALE_SEN_MAX = 0.1f;
+static bool s_scale_nvs_checked = false;
+static constexpr const char *HID_NVS_NS = "hid_mouse";
+static constexpr const char *HID_NVS_KEY_SCALE = "scale_sen";
 static char s_remote_addr[18] = "--:--:--:--:--:--";
 //static int64_t s_last_report_ms = 0;
+
+static bool ble_hid_mouse_save_scale_to_nvs(void) {
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(HID_NVS_NS, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "NVS open write scale failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    uint32_t scale_x1000 = (uint32_t)(scale_sen * 1000.0f + 0.5f);
+    err = nvs_set_u32(handle, HID_NVS_KEY_SCALE, scale_x1000);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "NVS save scale failed: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+static void ble_hid_mouse_try_load_scale_from_nvs(void) {
+    if (s_scale_nvs_checked) {
+        return;
+    }
+    s_scale_nvs_checked = true;
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(HID_NVS_NS, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return;
+    }
+
+    uint32_t scale_x1000 = 0;
+    err = nvs_get_u32(handle, HID_NVS_KEY_SCALE, &scale_x1000);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        return;
+    }
+
+    float loaded = (float)scale_x1000 / 1000.0f;
+    if (loaded < SCALE_SEN_MIN || loaded > SCALE_SEN_MAX) {
+        ESP_LOGW(TAG, "Stored scale invalid: %.2f, keep default %.2f", loaded, scale_sen);
+        return;
+    }
+
+    scale_sen = loaded;
+    ESP_LOGI(TAG, "Loaded sensitivity scale from NVS: %.2f", scale_sen);
+}
 
 static void hid_format_bda(char *dst, size_t dst_size, const uint8_t bda[6]) {
     if (dst == nullptr || dst_size < 18 || bda == nullptr) {
@@ -246,6 +304,7 @@ void ble_hid_mouse_init(void) {
     }
 
     snprintf(s_remote_addr, sizeof(s_remote_addr), "--:--:--:--:--:--");
+    ble_hid_mouse_try_load_scale_from_nvs();
 
     esp_err_t ret = ESP_OK;
     if (!s_gap_inited) {
@@ -323,30 +382,42 @@ void ble_hid_mouse_update_from_gyro(float gyro_x, float gyro_y, float gyro_z) {
     if(std::abs(gyro_x) < 5.0f && std::abs(gyro_y) < 5.0f && std::abs(gyro_z) < 5.0f) {
         return;
     }
-    // int64_t now_ms = esp_timer_get_time() / 1000;
-    // if (s_last_report_ms != 0 && (now_ms - s_last_report_ms) < 15) {
-    //     return;
-    // }
 
-    static constexpr size_t FLEX_F4_INDEX = 3;
-    static constexpr uint16_t FLEX_F4_MIN = 1500;
-    static constexpr uint16_t FLEX_F4_MAX = 2200;
-    static constexpr float SENSITIVITY_MIN = 0.2f;
-    static constexpr float SENSITIVITY_MAX = 1.40f;
 
-    uint16_t flex_values[FLEX_SENSOR_COUNT] = {};
-    float sensitivity = 0.6f;
-    if (get_latest_flex_values(flex_values, FLEX_SENSOR_COUNT)) {
-        const uint16_t f4 = flex_values[FLEX_F4_INDEX];
-        const float normalized = clamp_f32(
-            (static_cast<float>(f4) - static_cast<float>(FLEX_F4_MIN)) /
-            (static_cast<float>(FLEX_F4_MAX) - static_cast<float>(FLEX_F4_MIN)),
-            0.0f,
-            1.0f);
-        sensitivity = SENSITIVITY_MAX - normalized * (SENSITIVITY_MAX - SENSITIVITY_MIN);
+    float flex_values[FLEX_SENSOR_COUNT] = {};
+    float f1 = 0.0f;
+    bool all_flex_below_scroll_threshold = false;
+    if (get_latest_flex_values_normalized(flex_values, FLEX_SENSOR_COUNT)) {
+        f1 = flex_values[0];
+        static constexpr float FLEX_SCROLL_THRESHOLD = 30.0f;
+        all_flex_below_scroll_threshold = true;
+            if (flex_values[4] >= FLEX_SCROLL_THRESHOLD) {
+                all_flex_below_scroll_threshold = false;
+            }
+        
     }
-    //const float wheel_sensitivity = 0.5f;
 
+    if (all_flex_below_scroll_threshold) {
+        static constexpr float WHEEL_SENSITIVITY = 0.2f;
+        int wheel = (int)(gyro_y * WHEEL_SENSITIVITY);
+        wheel = clamp_i32(wheel, -127, 127);
+        if (wheel != 0) {
+            ble_hid_mouse_send_report(0, 0, (int8_t)wheel, s_buttons);
+        }
+        return;
+    }
+
+    float sensitivity = ((f1-70.0f)/30.0f)*100.f * scale_sen;
+    float idle = sensitivity;
+    if (sensitivity < 0.5f) {
+        
+        sensitivity = 0.5f;
+        if(idle<0.1){
+            idle = 0.0f;
+        }
+        sensitivity = idle;
+    } 
+    //const float wheel_sensitivity = 0.5f;
     int dz = (int)(gyro_z * sensitivity);
     int dy = (int)(-gyro_y * sensitivity);
     //int wheel = (int)(gyro_y * wheel_sensitivity);
@@ -360,6 +431,31 @@ void ble_hid_mouse_update_from_gyro(float gyro_x, float gyro_y, float gyro_z) {
     }
 
     //s_last_report_ms = now_ms;
+}
+
+bool ble_hid_mouse_set_sensitivity_scale(float scale) {
+    ble_hid_mouse_try_load_scale_from_nvs();
+
+    if (scale < SCALE_SEN_MIN || scale > SCALE_SEN_MAX) {
+        return false;
+    }
+    scale_sen = scale;
+    return true;
+}
+
+bool ble_hid_mouse_get_sensitivity_scale(float *out_scale) {
+    ble_hid_mouse_try_load_scale_from_nvs();
+
+    if (out_scale == nullptr) {
+        return false;
+    }
+    *out_scale = scale_sen;
+    return true;
+}
+
+bool ble_hid_mouse_save_sensitivity_scale(void) {
+    ble_hid_mouse_try_load_scale_from_nvs();
+    return ble_hid_mouse_save_scale_to_nvs();
 }
 
 bool ble_hid_mouse_set_enabled(bool enabled) {
@@ -421,6 +517,7 @@ bool ble_hid_mouse_get_status(BleHidMouseStatus *out_status) {
     out_status->enabled = s_enabled;
     out_status->connected = (s_hid_dev != nullptr && esp_hidd_dev_connected(s_hid_dev));
     out_status->advertising = s_advertising;
+    out_status->buttons = s_buttons;
     snprintf(out_status->remote_addr, sizeof(out_status->remote_addr), "%s", s_remote_addr);
     return true;
 }
