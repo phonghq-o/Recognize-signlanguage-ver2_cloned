@@ -1,11 +1,14 @@
 import asyncio
+import csv
 from collections import deque
 import json
+import os
 import queue
 import threading
 import time
 import tkinter as tk
 from tkinter import ttk
+from datetime import datetime
 from typing import Deque, Dict, List, Optional
 
 from bleak import BleakClient, BleakScanner
@@ -112,6 +115,15 @@ class BleAppUI:
         self.rx_window_sec = 10.0
         self.rx_timestamps: Deque[float] = deque()
 
+        self.data_dir = "data"
+        os.makedirs(self.data_dir, exist_ok=True)
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        self.train_csv_path = os.path.join(self.data_dir, f"sign_language_samples_{ts}.csv")
+        self._train_fp = None
+        self._train_writer = None
+        self._train_lock = threading.Lock()
+        self._open_training_csv()
+
         self.t_buffer: Deque[int] = deque(maxlen=self.max_points)
         self.flex_buffers: Dict[str, Deque[float]] = {
             "f1": deque(maxlen=self.max_points),
@@ -161,6 +173,10 @@ class BleAppUI:
         ttk.Label(top, text="Char UUID:").grid(row=0, column=2, sticky="w")
         self.char_uuid_var = tk.StringVar(value=DEFAULT_CHAR_UUID)
         ttk.Entry(top, textvariable=self.char_uuid_var, width=40).grid(row=0, column=3, padx=(4, 12))
+
+        ttk.Label(top, text="Training label:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.train_label_var = tk.StringVar(value="label")
+        ttk.Entry(top, textvariable=self.train_label_var, width=18).grid(row=1, column=1, sticky="w", padx=(4, 12), pady=(6, 0))
 
         self.scan_btn = ttk.Button(top, text="Scan", command=self._scan)
         self.scan_btn.grid(row=0, column=4, padx=4)
@@ -266,6 +282,87 @@ class BleAppUI:
         self.log_text.see(tk.END)
         self.log_text.config(state=tk.DISABLED)
 
+    def _open_training_csv(self) -> None:
+        with self._train_lock:
+            if self._train_fp is not None:
+                return
+
+            is_new = not os.path.exists(self.train_csv_path)
+            self._train_fp = open(self.train_csv_path, "a", newline="", encoding="utf-8")
+            self._train_writer = csv.writer(self._train_fp)
+
+            if is_new:
+                self._train_writer.writerow([
+                    "ts_iso",
+                    "sample_index",
+                    "label",
+                    "ax",
+                    "ay",
+                    "az",
+                    "gx",
+                    "gy",
+                    "gz",
+                    "yaw",
+                    "pitch",
+                    "roll",
+                    "f1",
+                    "f2",
+                    "f3",
+                    "f4",
+                    "f5",
+                    "raw_json",
+                ])
+                self._train_fp.flush()
+
+    def _close_training_csv(self) -> None:
+        with self._train_lock:
+            try:
+                if self._train_fp is not None:
+                    self._train_fp.flush()
+                    self._train_fp.close()
+            finally:
+                self._train_fp = None
+                self._train_writer = None
+
+    def _write_training_sample(self, payload: dict) -> None:
+        imu = payload.get("imu", {})
+        ypr = payload.get("ypr", {})
+        flex = payload.get("flex", {})
+
+        row = [
+            datetime.now().isoformat(timespec="milliseconds"),
+            self.sample_index,
+            (self.train_label_var.get() or "label").strip() or "label",
+            self._to_float(imu.get("ax")),
+            self._to_float(imu.get("ay")),
+            self._to_float(imu.get("az")),
+            self._to_float(imu.get("gx")),
+            self._to_float(imu.get("gy")),
+            self._to_float(imu.get("gz")),
+            self._to_float(ypr.get("yaw")),
+            self._to_float(ypr.get("pitch")),
+            self._to_float(ypr.get("roll")),
+            self._to_float(flex.get("f1")),
+            self._to_float(flex.get("f2")),
+            self._to_float(flex.get("f3")),
+            self._to_float(flex.get("f4")),
+            self._to_float(flex.get("f5")),
+            json.dumps(payload, separators=(",", ":")),
+        ]
+
+        with self._train_lock:
+            if self._train_fp is None or self._train_writer is None:
+                self._open_training_csv()
+            self._train_writer.writerow(row)
+            self._train_fp.flush()
+
+    @staticmethod
+    def _to_float(value, default: float = 0.0) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
     def _set_status(self, text: str) -> None:
         self.status_var.set(f"Status: {text}")
 
@@ -286,13 +383,6 @@ class BleAppUI:
         count_10s = len(self.rx_timestamps)
         freq_hz = count_10s / self.rx_window_sec
         self.rx_rate_var.set(f"RX(10s): {count_10s} msg | Freq: {freq_hz:.2f} Hz")
-
-    @staticmethod
-    def _to_float(value, default: float = 0.0) -> float:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
 
     def _update_y_bounds(self, key: str, values: List[float]) -> None:
         if not values:
@@ -354,6 +444,8 @@ class BleAppUI:
         for index, key in enumerate(("yaw", "pitch", "roll")):
             self.ypr_buffers[key].append(ypr_vals[index])
         self._update_y_bounds("ypr", ypr_vals)
+
+        self._write_training_sample(payload)
 
         self.plot_dirty = True
 
@@ -513,6 +605,8 @@ class BleAppUI:
             future.result(timeout=2.0)
         except Exception:
             pass
+
+        self._close_training_csv()
 
         self.worker.loop.call_soon_threadsafe(self.worker.loop.stop)
         self.root.destroy()
