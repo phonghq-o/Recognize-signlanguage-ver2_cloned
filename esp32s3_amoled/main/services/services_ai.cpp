@@ -16,6 +16,7 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 
 #include "ai_model/dummy_data.h"
+#include "ai_model/prepare_data.h"
 #include "hal.h"
 #include "services_lcd.h"
 
@@ -211,27 +212,45 @@ static bool run_inference_once()
         return false;
     }
 
-    if (batch != 1 || height != 50 || width != 12 || channels != 1) {
+    if (batch != 1 || height != 50 || width != 11 || channels != 1) {
         ESP_LOGW(TAG,
-                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,50,12,1]",
+                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,50,11,1]",
                  batch, height, width, channels);
     }
 
     const int sample_index = s_inference_count % TEST_SAMPLES;
-    const float *sample = &test_samples[sample_index][0][0];
-    size_t out_index = 0;
+    // const float *sample = &test_samples[sample_index][0][0];
+    // size_t out_index = 0;
+    // for (int h = 0; h < height; ++h) {
+    //     for (int w = 0; w < width; ++w) {
+    //         for (int c = 0; c < channels; ++c) {
+    //             float value = 0.0f;
+    //             if (h < 50 && w < 11 && c == 0) {
+    //                 value = sample[h * 11 + w];
+    //             }
+    //             s_input->data.f[out_index++] = value;
+    //         }
+    //     }
+    // }
+
+    float sensor_data[PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT];
+    if (!prepare_data_get_window(sensor_data, PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT)) {
+        // Nếu chưa đủ dữ liệu (s_filled == false), thoát hàm để đợi lượt lấy mẫu tiếp theo
+        ESP_LOGW(TAG, "Not enough sensor data for inference, waiting for next sample");
+        return false; 
+    }
+    int out_index = 0;
     for (int h = 0; h < height; ++h) {
         for (int w = 0; w < width; ++w) {
             for (int c = 0; c < channels; ++c) {
                 float value = 0.0f;
-                if (h < 50 && w < 12 && c == 0) {
-                    value = sample[h * 12 + w];
+                if (h < PREPARE_DATA_FRAME_COUNT && w < PREPARE_DATA_FEATURE_COUNT && c == 0) {
+                    value = sensor_data[h * PREPARE_DATA_FEATURE_COUNT + w];
                 }
                 s_input->data.f[out_index++] = value;
             }
         }
     }
-
     int64_t start_time = esp_timer_get_time();
     TfLiteStatus invoke_status = s_interpreter->Invoke();
     int64_t end_time = esp_timer_get_time();
@@ -269,7 +288,7 @@ static bool run_inference_once()
                                  expected_label,
                                  infer_us);
 
-    if (s_inference_count % 10 == 0 || s_cfg.log_each_sample) {
+    if (s_inference_count % 1 == 0 || s_cfg.log_each_sample) {
     ESP_LOGI(TAG,
                 "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
                 s_inference_count,

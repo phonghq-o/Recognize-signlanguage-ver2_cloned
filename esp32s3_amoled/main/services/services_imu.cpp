@@ -283,9 +283,9 @@ static void imu_task(void *arg) {
                 // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
                 //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
-                if (ble_gatt_service_get_enabled()) {
-                    ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
-                }
+               // if (ble_gatt_service_get_enabled()) {
+                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
+               // }
                 if (ble_hid_mouse_is_enabled()) {
                     ble_hid_mouse_update_from_gyro(f_gx, f_gy, f_gz);
                 }

@@ -101,9 +101,9 @@ extern "C" void app_main() {
     }
 
     ImuServiceConfig svc_cfg = {};
-    svc_cfg.interval_ms = 33;
+    svc_cfg.interval_ms = 50;
     svc_cfg.task_stack_bytes = 1024*8;
-    svc_cfg.task_priority = 10;
+    svc_cfg.task_priority = 4;
 
     if (!imu_service_start(&svc_cfg)) {
         ESP_LOGE("APP", "IMU service start failed");
@@ -158,7 +158,7 @@ extern "C" void app_main() {
     RtcServiceConfig rtc_service_cfg = {};
     rtc_service_cfg.interval_ms = 1000;
     rtc_service_cfg.task_stack_bytes = 3072;
-    rtc_service_cfg.task_priority = 4;
+    rtc_service_cfg.task_priority = 11;
 
     if (!rtc_service_start(&rtc_service_cfg)) {
         ESP_LOGE("APP", "RTC service start failed");

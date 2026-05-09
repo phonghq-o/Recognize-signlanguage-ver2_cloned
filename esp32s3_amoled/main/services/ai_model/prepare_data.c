@@ -14,7 +14,7 @@ static float s_window[PREPARE_DATA_FRAME_COUNT][PREPARE_DATA_FEATURE_COUNT] = {}
 static size_t s_write_index = 0;
 static bool s_filled = false;
 
-static void push_sample(float ax,
+void push_sample(float ax,
 						float ay,
 						float az,
 						float gx,
@@ -46,41 +46,41 @@ static void push_sample(float ax,
 	}
 }
 
-void prepare_data_init(void)
-{
-	portENTER_CRITICAL(&s_prepare_mux);
-	memset(s_window, 0, sizeof(s_window));
-	s_write_index = 0;
-	s_filled = false;
-	portEXIT_CRITICAL(&s_prepare_mux);
-}
+// void prepare_data_init(void)
+// {
+// 	portENTER_CRITICAL(&s_prepare_mux);
+// 	memset(s_window, 0, sizeof(s_window));
+// 	s_write_index = 0;
+// 	s_filled = false;
+// 	portEXIT_CRITICAL(&s_prepare_mux);
+// }
 
-bool prepare_data_push_latest(void)
-{
-	float ax = 0.0f;
-	float ay = 0.0f;
-	float az = 0.0f;
-	float gx = 0.0f;
-	float gy = 0.0f;
-	float gz = 0.0f;
-	float flex[FLEX_SENSOR_COUNT] = {};
+// bool prepare_data_push_latest(void)
+// {
+// 	float ax = 0.0f;
+// 	float ay = 0.0f;
+// 	float az = 0.0f;
+// 	float gx = 0.0f;
+// 	float gy = 0.0f;
+// 	float gz = 0.0f;
+// 	float flex[FLEX_SENSOR_COUNT] = {};
 
-	get_latest_imu(&ax, &ay, &az, &gx, &gy, &gz);
-	if (!get_latest_flex_values_normalized(flex, FLEX_SENSOR_COUNT)) {
-		uint16_t flex_raw[FLEX_SENSOR_COUNT] = {};
-		if (!get_latest_flex_values(flex_raw, FLEX_SENSOR_COUNT)) {
-			return false;
-		}
-		for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
-			flex[i] = (float)flex_raw[i];
-		}
-	}
+// 	get_latest_imu(&ax, &ay, &az, &gx, &gy, &gz);
+// 	if (!get_latest_flex_values_normalized(flex, FLEX_SENSOR_COUNT)) {
+// 		uint16_t flex_raw[FLEX_SENSOR_COUNT] = {};
+// 		if (!get_latest_flex_values(flex_raw, FLEX_SENSOR_COUNT)) {
+// 			return false;
+// 		}
+// 		for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+// 			flex[i] = (float)flex_raw[i];
+// 		}
+// 	}
 
-	portENTER_CRITICAL(&s_prepare_mux);
-	push_sample(ax, ay, az, gx, gy, gz, flex, FLEX_SENSOR_COUNT);
-	portEXIT_CRITICAL(&s_prepare_mux);
-	return true;
-}
+// 	portENTER_CRITICAL(&s_prepare_mux);
+// 	push_sample(ax, ay, az, gx, gy, gz, flex, FLEX_SENSOR_COUNT);
+// 	portEXIT_CRITICAL(&s_prepare_mux);
+// 	return true;
+// }
 
 bool prepare_data_is_ready(void)
 {
