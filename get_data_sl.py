@@ -4,6 +4,7 @@ from collections import deque
 import json
 import os
 import queue
+import shutil
 import threading
 import time
 import tkinter as tk
@@ -771,11 +772,40 @@ class BleAppUI:
             self._append_log("Selected frame range is smaller than window size")
             return
 
+        # Check if label directory already exists
+        out_dir = os.path.join(self.export_dir, label)
+        start_index = 0
+        
+        if os.path.exists(out_dir):
+            # Directory exists, ask user what to do
+            response = messagebox.askyesnocancel(
+                "Label Exists",
+                f"Label '{label}' already exists.\n\n"
+                "Yes = Replace (overwrite existing files)\n"
+                "No = Continue Writing (append to existing files)",
+                icon=messagebox.QUESTION
+            )
+            
+            if response is None:  # Cancel
+                self._append_log("Export cancelled")
+                return
+            elif response:  # Replace
+                try:
+                    shutil.rmtree(out_dir)
+                    self._append_log(f"Removed existing label directory: {label}")
+                except Exception as ex:
+                    self._append_log(f"Failed to remove existing directory: {ex}")
+                    return
+                start_index = 0
+            else:  # Continue Writing
+                start_index = self._get_next_sample_number(out_dir, label)
+                self._append_log(f"Continue writing from sample {start_index + 1}")
+
         exported = 0
         window_start = start_frame
         max_start = end_frame - window_frames
         while window_start <= max_start:
-            self._export_training_window(window_start, window_frames, selected_keys, label, exported)
+            self._export_training_window(window_start, window_frames, selected_keys, label, start_index + exported)
             exported += 1
             window_start += stride
 
@@ -805,6 +835,35 @@ class BleAppUI:
                 for key in selected_keys:
                     row.append(f"{self.recorded_series[key][frame_index]:.3f}")
                 writer.writerow(row)
+
+    def _get_next_sample_number(self, out_dir: str, label: str) -> int:
+        """
+        Find the highest existing sample number in the directory.
+        Returns the next sample number to use (0-indexed).
+        """
+        if not os.path.exists(out_dir):
+            return 0
+
+        max_sample_num = 0
+        prefix = f"{label}.sample"
+        suffix = ".csv"
+        
+        try:
+            for filename in os.listdir(out_dir):
+                if filename.startswith(prefix) and filename.endswith(suffix):
+                    # Extract sample number from filename like "label.sampleN.csv"
+                    try:
+                        sample_str = filename[len(prefix):-len(suffix)]
+                        sample_num = int(sample_str)
+                        max_sample_num = max(max_sample_num, sample_num)
+                    except (ValueError, IndexError):
+                        continue
+        except Exception as ex:
+            self._append_log(f"Warning: Could not read directory {out_dir}: {ex}")
+            return 0
+
+        # Return the next index to use (so sample5 exists, next would be 5)
+        return max_sample_num
 
     @staticmethod
     def _parse_int(value: str, default: int) -> int:
