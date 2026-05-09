@@ -211,9 +211,9 @@ static bool run_inference_once()
         return false;
     }
 
-    if (batch != 1 || height != 128 || width != 9 || channels != 1) {
+    if (batch != 1 || height != 50 || width != 12 || channels != 1) {
         ESP_LOGW(TAG,
-                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,128,9,1]",
+                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,50,12,1]",
                  batch, height, width, channels);
     }
 
@@ -224,8 +224,8 @@ static bool run_inference_once()
         for (int w = 0; w < width; ++w) {
             for (int c = 0; c < channels; ++c) {
                 float value = 0.0f;
-                if (h < 128 && w < 9 && c == 0) {
-                    value = sample[h * 9 + w];
+                if (h < 50 && w < 12 && c == 0) {
+                    value = sample[h * 12 + w];
                 }
                 s_input->data.f[out_index++] = value;
             }
