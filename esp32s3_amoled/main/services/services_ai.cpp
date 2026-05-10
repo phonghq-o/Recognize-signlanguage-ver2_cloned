@@ -17,7 +17,7 @@
 #include "hal.h"
 #include "services_lcd.h"
 #include "ai_model/prepare_data.h"
-
+#include "services_audio.h"
 #define USE_TEST_DATA 0
 
 #if USE_TEST_DATA
@@ -274,6 +274,7 @@ static bool run_inference_once()
             }
         }
     }
+    audio_service_play_index(predicted_label);
 
 #if USE_TEST_DATA
     const int expected_label = test_labels[sample_index];

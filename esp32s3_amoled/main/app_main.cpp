@@ -90,8 +90,8 @@ extern "C" void app_main() {
     audio_cfg.i2s_din_pin = GPIO_NUM_10;
     audio_cfg.sample_rate = 16000;
     audio_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
-    audio_cfg.voice_volume = 60;
-    audio_cfg.mic_gain = ES8311_MIC_GAIN_18DB;
+    audio_cfg.voice_volume = 90;
+    audio_cfg.mic_gain = ES8311_MIC_GAIN_MAX;
     audio_cfg.enable_power_amp = true;
     audio_cfg.power_amp_pin = GPIO_NUM_46;
 

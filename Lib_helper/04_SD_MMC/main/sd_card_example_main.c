@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/unistd.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include "esp_vfs_fat.h"
 #include "driver/i2c.h"
 #include "sdmmc_cmd.h"
@@ -30,6 +31,52 @@
 static const char *TAG = "example";
 
 #define MOUNT_POINT "/sdcard"
+
+static void s_list_dir(const char *path, int level)
+{
+    DIR *dir = opendir(path);
+    if (dir == NULL)
+    {
+        ESP_LOGE(TAG, "Failed to open dir: %s", path);
+        return;
+    }
+
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL)
+    {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+        {
+            continue;
+        }
+
+        char full_path[256];
+        int written = snprintf(full_path, sizeof(full_path), "%s/%s", path, entry->d_name);
+        if (written < 0 || written >= (int)sizeof(full_path))
+        {
+            ESP_LOGW(TAG, "Path too long: %s/%s", path, entry->d_name);
+            continue;
+        }
+
+        struct stat st;
+        if (stat(full_path, &st) != 0)
+        {
+            ESP_LOGW(TAG, "Failed to stat: %s", full_path);
+            continue;
+        }
+
+        if (S_ISDIR(st.st_mode))
+        {
+            ESP_LOGI(TAG, "%*s%s/", level * 2, "", entry->d_name);
+            s_list_dir(full_path, level + 1);
+        }
+        else
+        {
+            ESP_LOGI(TAG, "%*s%s (%ld bytes)", level * 2, "", entry->d_name, (long)st.st_size);
+        }
+    }
+
+    closedir(dir);
+}
 
 #ifdef CONFIG_EXAMPLE_DEBUG_PIN_CONNECTIONS
 const char *names[] = {"CLK", "CMD", "D0", "D1", "D2", "D3"};
@@ -238,6 +285,9 @@ void app_main(void)
         return;
     }
     ESP_LOGI(TAG, "Filesystem mounted");
+
+    ESP_LOGI(TAG, "Listing files on %s", mount_point);
+    s_list_dir(mount_point, 0);
 
     // Card has been initialized, print its properties
     sdmmc_card_print_info(stdout, card);

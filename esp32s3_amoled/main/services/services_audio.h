@@ -12,3 +12,4 @@ struct AudioServiceConfig {
 };
 
 bool audio_service_start(const AudioServiceConfig *cfg);
+bool audio_service_play_index(int index);

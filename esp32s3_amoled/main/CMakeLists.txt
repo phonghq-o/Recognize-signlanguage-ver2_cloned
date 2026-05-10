@@ -27,7 +27,15 @@ idf_component_register(SRCS
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
                     REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn esp_hid
                     PRIV_REQUIRES app_update esp_psram spiffs
-                    EMBED_FILES "services/audio/0_Free.pcm")   
+                    EMBED_FILES "services/audio/0_Free.pcm" 
+                                "services/audio/1_Hold.pcm"
+                                "services/audio/2_Happy.pcm"
+                                "services/audio/3_Hello.pcm"
+                                "services/audio/4_I.pcm"
+                                "services/audio/5_Meet.pcm"
+                                "services/audio/6_Name.pcm"
+                                "services/audio/7_You.pcm"
+                                )   
                     
 spiffs_create_partition_image(storage ../spiffs FLASH_IN_PROJECT)
                     
