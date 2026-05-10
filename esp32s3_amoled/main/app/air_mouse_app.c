@@ -423,7 +423,8 @@ static void air_mouse_threshold_event_cb(lv_event_t *e)
         return;
     }
 
-    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+    const bool commit = (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST);
+    if (code != LV_EVENT_VALUE_CHANGED && !commit) {
         return;
     }
 
@@ -461,6 +462,10 @@ static void air_mouse_threshold_event_cb(lv_event_t *e)
     float left_off = (float)left_off_i;
     float right_on = (float)right_on_i;
     float right_off = (float)right_off_i;
+    bool changed = (left_on_i != (int)(s_threshold_left_on + 0.5f)) ||
+                   (left_off_i != (int)(s_threshold_left_off + 0.5f)) ||
+                   (right_on_i != (int)(s_threshold_right_on + 0.5f)) ||
+                   (right_off_i != (int)(s_threshold_right_off + 0.5f));
 
     if (flexsensor_set_click_thresholds(left_on, left_off, right_on, right_off)) {
         s_threshold_left_on = left_on;
@@ -469,7 +474,7 @@ static void air_mouse_threshold_event_cb(lv_event_t *e)
         s_threshold_right_off = right_off;
         air_mouse_update_threshold_labels();
 
-        if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        if (commit && changed) {
             flexsensor_save_click_thresholds();
         }
     }
@@ -482,12 +487,15 @@ static void air_mouse_scale_event_cb(lv_event_t *e)
         return;
     }
 
-    if (code != LV_EVENT_VALUE_CHANGED && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
+    const bool commit = (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST);
+    if (code != LV_EVENT_VALUE_CHANGED && !commit) {
         return;
     }
 
     int slider_value = lv_slider_get_value(s_scale_slider);
     float next_scale = (float)slider_value / 1000.0f;
+    int current_slider = (int)(s_sensitivity_scale * 1000.0f + 0.5f);
+    bool changed = (slider_value != current_slider);
     if (!ble_hid_mouse_set_sensitivity_scale(next_scale)) {
         return;
     }
@@ -497,7 +505,7 @@ static void air_mouse_scale_event_cb(lv_event_t *e)
         lv_label_set_text_fmt(s_scale_value, "0.%03d", slider_value);
     }
 
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+    if (commit && changed) {
         ble_hid_mouse_save_sensitivity_scale();
     }
 }

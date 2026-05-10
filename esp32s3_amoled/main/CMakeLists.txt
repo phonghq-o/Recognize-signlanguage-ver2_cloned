@@ -27,7 +27,7 @@ idf_component_register(SRCS
                     INCLUDE_DIRS "." "hal" "drivers" "services" "app"
                     REQUIRES XPowersLib SensorLib nvs_flash bt esp-tflite-micro esp-nn esp_hid
                     PRIV_REQUIRES app_update esp_psram spiffs
-                    EMBED_FILES "services/canon.pcm")   
+                    EMBED_FILES "services/audio/0_Free.pcm")   
                     
 spiffs_create_partition_image(storage ../spiffs FLASH_IN_PROJECT)
                     

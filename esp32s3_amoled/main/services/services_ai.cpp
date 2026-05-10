@@ -14,13 +14,15 @@
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/schema/schema_generated.h"
-
-#include "ai_model/dummy_data.h"
-#include "ai_model/prepare_data.h"
 #include "hal.h"
 #include "services_lcd.h"
+#include "ai_model/prepare_data.h"
 
+#define USE_TEST_DATA 0
 
+#if USE_TEST_DATA
+    #include "ai_model/dummy_data.h"
+#endif
 
 static const char *TAG = "AI_SERVICE";
 static constexpr size_t DEFAULT_TENSOR_ARENA_SIZE = (1000 * 1024);
@@ -49,8 +51,11 @@ static bool s_model_bound = false;
 static bool s_tensors_allocated = false;
 static bool s_task_started = false;
 static int s_inference_count = 0;
-static int s_correct_count = 0;
-static int s_total_count = 0;
+
+#if USE_TEST_DATA
+    static int s_correct_count = 0;
+    static int s_total_count = 0;
+#endif
 
 static bool load_model_from_spiffs()
 {
@@ -211,33 +216,28 @@ static bool run_inference_once()
                  (unsigned)(required * sizeof(float)));
         return false;
     }
+    ESP_LOGD(TAG, "Input shape : got [%d,%d,%d,%d]",batch, height, width, channels);
 
-    if (batch != 1 || height != 50 || width != 11 || channels != 1) {
-        ESP_LOGW(TAG,
-                 "Input shape mismatch: got [%d,%d,%d,%d], expected [1,50,11,1]",
-                 batch, height, width, channels);
-    }
-
+#if USE_TEST_DATA
     const int sample_index = s_inference_count % TEST_SAMPLES;
-    // const float *sample = &test_samples[sample_index][0][0];
-    // size_t out_index = 0;
-    // for (int h = 0; h < height; ++h) {
-    //     for (int w = 0; w < width; ++w) {
-    //         for (int c = 0; c < channels; ++c) {
-    //             float value = 0.0f;
-    //             if (h < 50 && w < 11 && c == 0) {
-    //                 value = sample[h * 11 + w];
-    //             }
-    //             s_input->data.f[out_index++] = value;
-    //         }
-    //     }
-    // }
-
-    float sensor_data[PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT];
+    const float *sample = &test_samples[sample_index][0][0];
+    size_t out_index = 0;
+    for (int h = 0; h < height; ++h) {
+        for (int w = 0; w < width; ++w) {
+            for (int c = 0; c < channels; ++c) {
+                float value = 0.0f;
+                if (h < 50 && w < 11 && c == 0) {
+                    value = sample[h * 11 + w];
+                }
+                s_input->data.f[out_index++] = value;
+            }
+        }
+    }
+#else
+    float sensor_data[PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT] = {};
     if (!prepare_data_get_window(sensor_data, PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT)) {
-        // Nếu chưa đủ dữ liệu (s_filled == false), thoát hàm để đợi lượt lấy mẫu tiếp theo
         ESP_LOGW(TAG, "Not enough sensor data for inference, waiting for next sample");
-        return false; 
+        return false;
     }
     int out_index = 0;
     for (int h = 0; h < height; ++h) {
@@ -251,6 +251,7 @@ static bool run_inference_once()
             }
         }
     }
+#endif
     int64_t start_time = esp_timer_get_time();
     TfLiteStatus invoke_status = s_interpreter->Invoke();
     int64_t end_time = esp_timer_get_time();
@@ -274,6 +275,7 @@ static bool run_inference_once()
         }
     }
 
+#if USE_TEST_DATA
     const int expected_label = test_labels[sample_index];
     ++s_total_count;
     if (predicted_label == expected_label) {
@@ -282,21 +284,34 @@ static bool run_inference_once()
     const float accuracy = (s_total_count > 0)
                                ? (static_cast<float>(s_correct_count) / static_cast<float>(s_total_count))
                                : 0.0f;
+#else
+    const int expected_label = -1;
+#endif
 
     lcd_service_set_ai_inference(s_inference_count,
                                  predicted_label,
                                  expected_label,
                                  infer_us);
 
+#if USE_TEST_DATA
     if (s_inference_count % 1 == 0 || s_cfg.log_each_sample) {
-    ESP_LOGI(TAG,
-                "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
-                s_inference_count,
-                predicted_label,
-                expected_label,
-                accuracy,
-                infer_us);
+        ESP_LOGI(TAG,
+                 "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
+                 s_inference_count,
+                 predicted_label,
+                 expected_label,
+                 accuracy,
+                 infer_us);
     }
+#else
+    if (s_inference_count % 1 == 0 || s_cfg.log_each_sample) {
+        ESP_LOGI(TAG,
+                 "run=%d predicted=%d infer=%" PRId64 "us",
+                 s_inference_count,
+                 predicted_label,
+                 infer_us);
+    }
+#endif
     ++s_inference_count;
     return true;
 }
@@ -322,8 +337,8 @@ static void ai_task(void *arg)
         return;
     }
 
-    // vTaskPrioritySet(nullptr, AI_TASK_RUN_PRIORITY);
-    // ESP_LOGI(TAG, "AI task priority switched to %u", (unsigned)AI_TASK_RUN_PRIORITY);
+    vTaskPrioritySet(nullptr, AI_TASK_RUN_PRIORITY);
+    ESP_LOGI(TAG, "AI task priority switched to %u", (unsigned)AI_TASK_RUN_PRIORITY);
 
     while (true) {
         run_inference_once();

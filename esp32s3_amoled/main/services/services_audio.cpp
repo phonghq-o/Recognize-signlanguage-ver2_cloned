@@ -14,8 +14,8 @@ static constexpr BaseType_t AUDIO_TASK_CORE = 1;
 static constexpr BaseType_t AUDIO_TASK_CORE = 0;
 #endif
 
-extern const uint8_t music_pcm_start[] asm("_binary_canon_pcm_start");
-extern const uint8_t music_pcm_end[]   asm("_binary_canon_pcm_end");
+extern const uint8_t music_pcm_start[] asm("_binary_0_Free_pcm_start");
+extern const uint8_t music_pcm_end[]   asm("_binary_0_Free_pcm_end");
 
 static AudioServiceConfig s_cfg = {};
 
@@ -32,7 +32,7 @@ static void audio_task(void *arg) {
     uint32_t bytes_in_report_window = 0;
 
     if (pcm_total_size == 0) {
-        ESP_LOGE(TAG, "canon.pcm is empty");
+        ESP_LOGE(TAG, "0_Free.pcm is empty");
         vTaskDelete(nullptr);
     }
 
@@ -48,7 +48,7 @@ static void audio_task(void *arg) {
     stream_offset = static_cast<size_t>(pcm_ptr - music_pcm_start);
 
     ESP_LOGI(TAG,
-             "Start playing canon.pcm (%u bytes), preloaded=%u, start_offset=%u",
+             "Start playing 0_Free.pcm (%u bytes), preloaded=%u, start_offset=%u",
              static_cast<unsigned>(pcm_total_size),
              static_cast<unsigned>(bytes_preloaded),
              static_cast<unsigned>(stream_offset));

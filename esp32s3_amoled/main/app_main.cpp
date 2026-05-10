@@ -90,7 +90,7 @@ extern "C" void app_main() {
     audio_cfg.i2s_din_pin = GPIO_NUM_10;
     audio_cfg.sample_rate = 16000;
     audio_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
-    audio_cfg.voice_volume = 50;
+    audio_cfg.voice_volume = 60;
     audio_cfg.mic_gain = ES8311_MIC_GAIN_18DB;
     audio_cfg.enable_power_amp = true;
     audio_cfg.power_amp_pin = GPIO_NUM_46;
@@ -101,7 +101,7 @@ extern "C" void app_main() {
     }
 
     ImuServiceConfig svc_cfg = {};
-    svc_cfg.interval_ms = 50;
+    svc_cfg.interval_ms = 33;
     svc_cfg.task_stack_bytes = 1024*8;
     svc_cfg.task_priority = 4;
 
@@ -115,7 +115,7 @@ extern "C" void app_main() {
     uart_cfg.baud_rate = 500000;
     uart_cfg.task_stack_bytes = 4096;
     uart_cfg.task_priority = 3;
-    uart_cfg.interval_ms = 50;
+    uart_cfg.interval_ms = 33;
 
     if (!flex_uart_service_start(&uart_cfg)) {
         ESP_LOGE("APP", "Flex UART service start failed");
@@ -125,7 +125,7 @@ extern "C" void app_main() {
     CalibrationServiceConfig calib_cfg = {};
     calib_cfg.button_gpio = GPIO_NUM_0;
     calib_cfg.active_low = true;
-    calib_cfg.poll_interval_ms = 20;
+    calib_cfg.poll_interval_ms = 33;
     calib_cfg.debounce_ms = 60;
     calib_cfg.task_stack_bytes =1024*4;
     calib_cfg.task_priority = 3;
