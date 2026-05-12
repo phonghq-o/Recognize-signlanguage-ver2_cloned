@@ -6,19 +6,48 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "es8311.h"
+#include "nvs.h"
 
 #include "hal.h"
 
 static const char *TAG = "ES8311_DRV";
+static const char *AUDIO_NVS_NAMESPACE = "audio";
+static const char *AUDIO_NVS_KEY_VOLUME = "volume";
 
 static i2s_chan_handle_t s_tx_handle = nullptr;
 static i2s_chan_handle_t s_rx_handle = nullptr;
+static es8311_handle_t s_es_handle = nullptr;
 static bool s_initialized = false;
 static bool s_tx_preloaded = false;
 static uint32_t s_preload_bytes = 0;
 static uint32_t s_total_write_bytes = 0;
 static uint32_t s_total_write_calls = 0;
 static uint32_t s_total_write_failures = 0;
+static int s_voice_volume = 0;
+static bool s_volume_loaded = false;
+
+static bool load_volume_from_nvs(int *out_volume) {
+    if (out_volume == nullptr) {
+        return false;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t ret = nvs_open(AUDIO_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (ret != ESP_OK) {
+        return false;
+    }
+
+    uint8_t value = 0;
+    ret = nvs_get_u8(handle, AUDIO_NVS_KEY_VOLUME, &value);
+    nvs_close(handle);
+
+    if (ret != ESP_OK) {
+        return false;
+    }
+
+    *out_volume = (int)value;
+    return true;
+}
 
 bool audio_codec_driver_init(const AudioCodecConfig *cfg) {
     if (cfg == nullptr) {
@@ -54,6 +83,7 @@ bool audio_codec_driver_init(const AudioCodecConfig *cfg) {
         ESP_LOGE(TAG, "es8311 create failed");
         return false;
     }
+    s_es_handle = es_handle;
 
     const int mclk_frequency_hz = static_cast<int>(cfg->sample_rate * static_cast<uint32_t>(cfg->mclk_multiple));
     const int sample_frequency_hz = static_cast<int>(cfg->sample_rate);
@@ -84,10 +114,18 @@ bool audio_codec_driver_init(const AudioCodecConfig *cfg) {
         return false;
     }
 
-    if (es8311_voice_volume_set(es_handle, cfg->voice_volume, nullptr) != ESP_OK) {
+    int initial_volume = cfg->voice_volume;
+    int nvs_volume = 0;
+    if (load_volume_from_nvs(&nvs_volume)) {
+        initial_volume = nvs_volume;
+    }
+
+    if (es8311_voice_volume_set(es_handle, initial_volume, nullptr) != ESP_OK) {
         ESP_LOGE(TAG, "es8311 set volume failed");
         return false;
     }
+    s_voice_volume = initial_volume;
+    s_volume_loaded = true;
 
     if (es8311_voice_mute(es_handle, false) != ESP_OK) {
         ESP_LOGE(TAG, "es8311 unmute failed");
@@ -226,4 +264,64 @@ void audio_codec_driver_get_playback_stats(AudioPlaybackStats *out) {
     out->total_write_bytes = s_total_write_bytes;
     out->total_write_calls = s_total_write_calls;
     out->total_write_failures = s_total_write_failures;
+}
+
+bool audio_codec_driver_set_volume(int volume) {
+    if (!s_initialized || s_es_handle == nullptr) {
+        return false;
+    }
+
+    if (volume < 0) {
+        volume = 0;
+    } else if (volume > 100) {
+        volume = 100;
+    }
+
+    if (es8311_voice_volume_set(s_es_handle, volume, nullptr) != ESP_OK) {
+        ESP_LOGE(TAG, "es8311 set volume failed");
+        return false;
+    }
+
+    s_voice_volume = volume;
+    return true;
+}
+
+int audio_codec_driver_get_volume(void) {
+    if (!s_volume_loaded) {
+        int nvs_volume = 0;
+        if (load_volume_from_nvs(&nvs_volume)) {
+            s_voice_volume = nvs_volume;
+        }
+        s_volume_loaded = true;
+    }
+
+    return s_voice_volume;
+}
+
+bool audio_codec_driver_save_volume_to_nvs(int volume) {
+    if (volume < 0) {
+        volume = 0;
+    } else if (volume > 100) {
+        volume = 100;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t ret = nvs_open(AUDIO_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS open for volume write failed: %s", esp_err_to_name(ret));
+        return false;
+    }
+
+    ret = nvs_set_u8(handle, AUDIO_NVS_KEY_VOLUME, (uint8_t)volume);
+    if (ret == ESP_OK) {
+        ret = nvs_commit(handle);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "NVS write volume failed: %s", esp_err_to_name(ret));
+        nvs_close(handle);
+        return false;
+    }
+
+    nvs_close(handle);
+    return true;
 }

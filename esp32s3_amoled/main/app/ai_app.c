@@ -1,11 +1,14 @@
 #include "ai_app.h"
 
 #include "lvgl.h"
+#include "drivers_es8311.h"
 
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
 static lv_obj_t *s_ai_icon = NULL;
 static lv_obj_t *s_ai_log_label = NULL;
+static lv_obj_t *s_volume_slider = NULL;
+static lv_obj_t *s_volume_value_label = NULL;
 static bool s_open_transitioning = false;
 static lv_timer_t *s_ai_open_timer = NULL;
 static lv_obj_t *s_close_overlay = NULL;
@@ -27,6 +30,9 @@ static void close_anim_set_h(void *obj, int32_t value);
 static void close_anim_cleanup(lv_anim_t *a);
 static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
+static void volume_slider_event_cb(lv_event_t *e);
+static int volume_slider_to_codec(int slider_value);
+static int volume_codec_to_slider(int codec_value);
 
 static void ai_open_event_cb(lv_event_t *e)
 {
@@ -221,6 +227,46 @@ static void start_close_to_home_animation(void)
     lv_timer_set_cb(s_close_anim_timeout_timer, close_anim_timeout_cb);
 }
 
+static void volume_slider_event_cb(lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    lv_obj_t *slider = lv_event_get_target(e);
+    int slider_value = lv_slider_get_value(slider);
+    int codec_value = volume_slider_to_codec(slider_value);
+
+    if (code == LV_EVENT_VALUE_CHANGED) {
+        audio_codec_driver_set_volume(codec_value);
+
+        if (s_volume_value_label != NULL) {
+            lv_label_set_text_fmt(s_volume_value_label, "%d", slider_value);
+        }
+    } else if (code == LV_EVENT_RELEASED) {
+        audio_codec_driver_save_volume_to_nvs(codec_value);
+    }
+}
+
+static int volume_slider_to_codec(int slider_value)
+{
+    if (slider_value < 0) {
+        slider_value = 0;
+    } else if (slider_value > 100) {
+        slider_value = 100;
+    }
+
+    return 40 + (slider_value * 45) / 100;
+}
+
+static int volume_codec_to_slider(int codec_value)
+{
+    if (codec_value < 40) {
+        codec_value = 40;
+    } else if (codec_value > 85) {
+        codec_value = 85;
+    }
+
+    return (codec_value - 40) * 100 / 45;
+}
+
 bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig *cfg)
 {
     if (home_screen == NULL || ai_screen == NULL || cfg == NULL) {
@@ -265,9 +311,40 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     lv_obj_set_style_text_font(title, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, 12, 12);
 
+    lv_obj_t *volume_row = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(volume_row, 12, 34);
+    lv_obj_set_size(volume_row, cfg->screen_w - 24, 28);
+    lv_obj_set_style_bg_opa(volume_row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(volume_row, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(volume_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *volume_label = lv_label_create(volume_row);
+    lv_label_set_text(volume_label, "Volume");
+    lv_obj_set_style_text_color(volume_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(volume_label, LV_ALIGN_LEFT_MID, 0, 0);
+
+    s_volume_value_label = lv_label_create(volume_row);
+    lv_obj_set_style_text_color(s_volume_value_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_align(s_volume_value_label, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    s_volume_slider = lv_slider_create(volume_row);
+    lv_slider_set_range(s_volume_slider, 0, 100);
+    int volume_value = audio_codec_driver_get_volume();
+    if (volume_value < 40 || volume_value > 85) {
+        volume_value = 85;
+    }
+    int slider_value = volume_codec_to_slider(volume_value);
+    lv_slider_set_value(s_volume_slider, slider_value, LV_ANIM_OFF);
+    lv_obj_set_size(s_volume_slider, cfg->screen_w - 24 - 140, 8);
+    lv_obj_align(s_volume_slider, LV_ALIGN_LEFT_MID, 70, 0);
+    lv_obj_add_event_cb(s_volume_slider, volume_slider_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(s_volume_slider, volume_slider_event_cb, LV_EVENT_RELEASED, NULL);
+    lv_label_set_text_fmt(s_volume_value_label, "%d", slider_value);
+
     lv_obj_t *log_box = lv_obj_create(s_ai_screen);
-    lv_obj_set_pos(log_box, 12, 50);
-    lv_obj_set_size(log_box, cfg->screen_w - 24, cfg->screen_h - 62);
+    const int16_t log_box_y = 350;
+    lv_obj_set_pos(log_box, 12, log_box_y);
+    lv_obj_set_size(log_box, cfg->screen_w - 24, cfg->screen_h - (log_box_y + 12));
     lv_obj_set_style_bg_color(log_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(log_box, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(log_box, lv_color_white(), LV_PART_MAIN);
