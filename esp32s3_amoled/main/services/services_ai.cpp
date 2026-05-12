@@ -265,14 +265,18 @@ static bool run_inference_once()
     float *y_pred = s_output->data.f;
     int num_classes = (int)(s_output->bytes / sizeof(float));
     int predicted_label = 0;
+    float max_val = 0.0f;
     if (num_classes > 0) {
-        float max_val = y_pred[0];
+        max_val = y_pred[0];
         for (int i = 1; i < num_classes; ++i) {
             if (y_pred[i] > max_val) {
                 max_val = y_pred[i];
                 predicted_label = i;
             }
         }
+    }
+    if(max_val < 0.8f) {
+        predicted_label = 0; // treat as unknown if confidence is low
     }
     audio_service_play_index(predicted_label);
 
