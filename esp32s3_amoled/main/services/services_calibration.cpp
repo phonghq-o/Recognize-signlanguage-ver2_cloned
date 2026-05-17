@@ -131,7 +131,7 @@ static void calibration_task(void *arg)
     static constexpr float AX_NEG_REARM = -6.0f;
     static constexpr TickType_t FLEX_CAPTURE_DELAY_TICKS = pdMS_TO_TICKS(1000);
     static constexpr TickType_t FLEX_CAPTURE_AVG_WINDOW_TICKS = pdMS_TO_TICKS(3000);
-    static constexpr float FLEX_MAX_STABILITY_PCT = 5.0f;
+    static constexpr float FLEX_MAX_STABILITY_PCT = 10.0f;
     static constexpr TickType_t FLEX_TRIGGER_WAIT_TIMEOUT_TICKS = pdMS_TO_TICKS(5000);
     bool pos_trigger_armed = true;
     bool neg_trigger_armed = true;
@@ -325,7 +325,7 @@ static void calibration_task(void *arg)
                                  (unsigned)(worst_idx + 1),
                                  worst_pct,
                                  FLEX_MAX_STABILITY_PCT);
-                        lcd_service_show_message("Flex unstable (>5%). Auto retry next 3s...");
+                        lcd_service_show_message("Flex unstable (>10%). Auto retry next 3s...");
                         restart_same_capture = true;
                     } else if (pending_capture == FlexCaptureKind::CaptureMax) {
                         for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {

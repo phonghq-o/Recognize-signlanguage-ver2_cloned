@@ -42,7 +42,7 @@ uint8_t *s_model_data = nullptr;
 size_t s_model_size = 0;
 static const char *s_model_path = "/spiffs/model_qat.tflite";
 
-using ResolverType = tflite::MicroMutableOpResolver<18>;
+using ResolverType = tflite::MicroMutableOpResolver<25>;
 static ResolverType s_resolver;
 static AiServiceConfig s_cfg = {};
 static bool s_resolver_initialized = false;
@@ -106,6 +106,13 @@ static void init_resolver_if_needed()
     s_resolver.AddTanh();
     s_resolver.AddTranspose();
     s_resolver.AddUnpack();
+    s_resolver.AddRound();
+    s_resolver.AddSub();
+    s_resolver.AddMinimum();
+    s_resolver.AddMaximum();
+    s_resolver.AddSelectV2();
+    s_resolver.AddLessEqual();
+    s_resolver.AddRelu();
 
     s_resolver_initialized = true;
 }
@@ -275,7 +282,7 @@ static bool run_inference_once()
             }
         }
     }
-    if(max_val < 0.8f) {
+    if(max_val < 0.96f) {
         predicted_label = 0; // treat as unknown if confidence is low
     }
     audio_service_play_index(predicted_label);

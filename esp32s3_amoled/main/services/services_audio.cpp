@@ -30,6 +30,8 @@ extern const uint8_t pcm_6_name_start[] asm("_binary_6_Name_pcm_start");
 extern const uint8_t pcm_6_name_end[]   asm("_binary_6_Name_pcm_end");
 extern const uint8_t pcm_7_you_start[] asm("_binary_7_You_pcm_start");
 extern const uint8_t pcm_7_you_end[]   asm("_binary_7_You_pcm_end");
+extern const uint8_t pcm_8_thank_you_start[] asm("_binary_8_Thank_you_pcm_start");
+extern const uint8_t pcm_8_thank_you_end[]   asm("_binary_8_Thank_you_pcm_end");
 
 typedef struct {
     const char *name;
@@ -46,6 +48,7 @@ static const AudioPcmAsset s_pcm_assets[] = {
     {"5_Meet", pcm_5_meet_start, pcm_5_meet_end},
     {"6_Name", pcm_6_name_start, pcm_6_name_end},
     {"7_You", pcm_7_you_start, pcm_7_you_end},
+    {"8_Thank_you", pcm_8_thank_you_start, pcm_8_thank_you_end},
 };
 
 static const size_t s_pcm_asset_count = sizeof(s_pcm_assets) / sizeof(s_pcm_assets[0]);
