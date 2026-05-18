@@ -1,0 +1,337 @@
+\documentclass[./thesis.tex]{subfiles}
+\begin{document}
+
+\chapter{Thực nghiệm và kết quả}
+\section{Thiết lập thực nghiệm cho việc đánh giá phương pháp nghiên cứu}
+Phần này mô tả cấu hình thực nghiệm được sử dụng để đánh giá phương pháp tối ưu hóa mô hình học sâu kết hợp giữa Quantization-Aware Training (QAT) và kiến trúc CNN–LSTM nhằm triển khai trên nền tảng vi điều khiển Espressif Systems ESP32-S3. Mục tiêu của thực nghiệm là đánh giá đồng thời ba yếu tố chính:
+Độ chính xác nhận dạng, kích thước mô hình sau lượng tử hóa, và khả năng triển khai trên thiết bị nhúng có tài nguyên hạn chế.
+
+
+Tập Dataset là Human Activity Recognition Using Smartphones. Bộ dữ liệu được công bố bởi University of California, Irvine và lưu trữ trên UCI Machine Learning Repository. Đây là một trong những bộ dữ liệu chuẩn được sử dụng rộng rãi trong lĩnh vực nhận dạng hoạt động của con người dựa trên cảm biến quán tính.
+Tập dữ liệu đầu vào bao gồm các chuỗi cảm biến thời gian được sử dụng cho bài toán phân loại hành vi với tổng cộng 6 lớp đầu ra, được xây dựng từ các thí nghiệm với 30 tình nguyện viên trong độ tuổi từ 19 đến 48. Mỗi người thực hiện sáu hoạt động cơ bản bao gồm: WALKING (Đi bộ), WALKING\_UPSTAIRS (Đi lên cầu thang), WALKING\_DOWNSTAIRS (Đi xuống cầu thang), SITTING (Ngồi), STANDING (Đứng), LAYING (Nằm)
+
+Trong quá trình thực nghiệm, mỗi người đeo một điện thoại Samsung Galaxy S II tại vị trí thắt lưng. Điện thoại sử dụng các cảm biến tích hợp gồm gia tốc kế (accelerometer) và con quay hồi chuyển (gyroscope) để ghi nhận: Gia tốc tuyến tính theo ba trục (X, Y, Z) và Vận tốc góc theo ba trục (X, Y, Z).
+Dữ liệu được thu thập với tần số lấy mẫu cố định 50 Hz, tức mỗi giây thu được 50 mẫu tín hiệu cho mỗi trục cảm biến. Toàn bộ quá trình thực nghiệm được ghi hình để phục vụ việc gán nhãn thủ công một cách chính xác.
+Mỗi mẫu dữ liệu được biểu diễn dưới dạng tensor có kích thước (128 × 9), trong đó 128 là số bước thời gian (timestep) và 9 là số đặc trưng tại mỗi thời điểm (features).
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/dataset.png}}
+    \vspace*{1mm}
+    \caption{HAR dataset}
+\end{figure}
+
+
+\subsection{Phân chia tập train, validation và testing}
+Dữ liệu được chia thành ba tập: Tập huấn luyện (Training set): 80\% dữ liệu gốc; Tập xác thực (Validation set): 20\% của tập huấn luyện, được tách bằng phương pháp stratified sampling để giữ nguyên phân bố nhãn; Tập kiểm thử (Test set): được giữ nguyên từ bộ dữ liệu gốc để đánh giá cuối cùng. Việc chia dữ liệu được thực hiện bằng hàm \texttt{train\_test\_split()} của scikit-learn với \texttt{random\_state = 42}.
+
+Cuối cùng, hàm load dataset được hiện thực như sau:
+\begin{lstlisting}[style=mypython, title={Load dataset}]
+def load_dataset_from_export(prefix='../../export', test_size=0.1, random_state=42):
+
+	export_path = prefix
+	if not os.path.isdir(export_path):
+		raise FileNotFoundError(f'Export folder not found: {export_path}')
+	
+	samples = []
+	labels = []
+	
+	for folder_name in sorted(os.listdir(export_path)):
+		folder_path = os.path.join(export_path, folder_name)
+		if not os.path.isdir(folder_path):
+			continue
+		try:
+			label = int(folder_name.split('_')[0])
+		except (ValueError, IndexError):
+			print(f"  Skipping folder {folder_name} - cannot extract label")
+			continue
+		csv_count = 0
+		for filename in sorted(os.listdir(folder_path)):
+			if not filename.lower().endswith('.csv'):
+				continue
+			filepath = os.path.join(folder_path, filename)
+			try:
+				data = pd.read_csv(filepath, header=0)
+				sample = data.iloc[:, 1:].values.astype(np.float32) 
+				# sample = data.values.astype(np.float32)
+				samples.append(sample)
+				labels.append(label)
+				csv_count += 1
+			except Exception as e:
+				print(f" Error reading {filepath}: {e}")
+				continue
+		print(f"Loaded {csv_count} samples from {folder_name} (label {label})")
+	if len(samples) == 0:
+		raise ValueError(f'No CSV files found in {export_path}')
+	# Convert to numpy arrays
+	X = np.round(np.array(samples, dtype=np.float32), 3) # Shape: (N, 50, 11)
+	y = np.array(labels, dtype=np.int32)     # Shape: (N,)
+	print(f"\nTotal loaded data shape: X={X.shape}, y={y.shape}")
+	print(f"Classes: {np.unique(y)}")
+	print(f"Samples per class: {np.bincount(y)}")
+	# Split train/test
+	num_classes = len(np.unique(y))
+	stratify = y
+	trainX, testX, trainy, testy = train_test_split(
+		X, y,
+		test_size=test_size,
+		random_state=random_state,
+		stratify=stratify
+	)
+	print(f"\nTrain set: X shape {trainX.shape}, y shape {trainy.shape}")
+	print(f"Test set: X shape {testX.shape}, y shape {testy.shape}")
+	# One-hot encode
+	trainy = to_categorical(trainy, num_classes=num_classes)
+	testy = to_categorical(testy, num_classes=num_classes)
+	print(f"\nAfter one-hot encoding:")
+	print(f"trainX: {trainX.shape}, trainy: {trainy.shape}")
+	print(f"testX: {testX.shape}, testy: {testy.shape}")
+	return trainX, trainy, testX, testy
+# load the dataset, returns train and test X and y elements
+def load_dataset(prefix=''):
+	return load_dataset_from_export(prefix='../../export')
+
+\end{lstlisting}
+
+\section{Cấu hình được thiết lập}
+
+
+\begin{lstlisting}[style=mypython, title={Parameters CNN-LSTM}]
+_________________________________________________________________
+ Layer (type)                Output Shape              Param #   
+=================================================================
+ conv2d_6 (Conv2D)           (None, 128, 9, 16)        96        
+                                                                 
+ max_pooling2d_6 (MaxPooling  (None, 64, 9, 16)        0         
+ 2D)                                                             
+                                                                 
+ conv2d_7 (Conv2D)           (None, 64, 1, 16)         2320      
+                                                                 
+ reshape_6 (Reshape)         (None, 64, 16)            0         
+                                                                 
+ lstm_3 (LSTM)               (None, 96)                43392     
+                                                                 
+ dense_6 (Dense)             (None, 96)                9312      
+                                                                 
+ dense_7 (Dense)             (None, 6)                 582       
+                                                                 
+=================================================================
+Total params: 55,702
+Trainable params: 55,702
+\end{lstlisting}
+
+
+
+\begin{lstlisting}[style=mypython, title={Parameters QKeras CNN-LSTM}]
+__________________________________________________________________
+ Layer (type)                Output Shape              Param #   
+=================================================================
+ input_int16 (QActivation)   (None, 128, 9, 1)         0         
+                                                                 
+ q_conv2d_14 (QConv2D)       (None, 128, 9, 16)        96        
+                                                                 
+ q_activation_28 (QActivatio  (None, 128, 9, 16)       0         
+ n)                                                              
+                                                                 
+ max_pooling2d_15 (MaxPoolin  (None, 64, 9, 16)        0         
+ g2D)                                                            
+                                                                 
+ q_conv2d_15 (QConv2D)       (None, 64, 1, 16)         2320      
+                                                                 
+ q_activation_29 (QActivatio  (None, 64, 1, 16)        0         
+ n)                                                              
+                                                                 
+ reshape_15 (Reshape)        (None, 64, 16)            0         
+                                                                 
+ qlstm_7 (QLSTM)             (None, 96)                43392     
+                                                                 
+ q_activation_30 (QActivatio  (None, 96)               0         
+ n)                                                              
+                                                                 
+ q_dense_14 (QDense)         (None, 96)                9312      
+                                                                 
+ q_activation_31 (QActivatio  (None, 96)               0         
+ n)                                                              
+                                                                 
+ q_dense_15 (QDense)         (None, 6)                 582       
+                                                                 
+ activation_7 (Activation)   (None, 6)                 0         
+                                                                 
+=================================================================
+Total params: 55,702
+Trainable params: 55,702
+Non-trainable params: 0
+\end{lstlisting}
+
+
+  Thiết lập tối ưu, phương pháp Hyperband, Bayesian Optimization
+Để tìm ra cấu hình mạng C-LSTM đạt hiệu suất cao nhất, hai thuật toán tìm kiếm siêu tham số là Bayesian Optimization và Hyperband đã được tiến hành thực nghiệm và so sánh. Cả hai thuật toán đều được thiết lập số vòng huấn luyện tối đa là 200 epochs và kích thước batch là 2048 kết hợp với cơ chế dừng sớm (Early Stopping)
+Bayesian Optimization: Khám phá không gian tham số dựa trên mô hình xác suất với tối đa 20 lượt thử (trials). Quá trình này sử dụng cơ chế dừng sớm khá khắt khe (patience=3) dựa trên val\_accuracy, nhằm nhanh chóng loại bỏ các cấu hình không cho thấy sự cải thiện tức thời. Thuật toán được thiết lập như sau:
+
+\begin{lstlisting}[style=mypython, title={Bayesian config}]
+def tune_model(trainX, trainy, valX, valy, testX, testy, run_id=1):
+    n_timesteps, n_features, n_outputs = trainX.shape[1], trainX.shape[2], trainy.shape[1]
+
+    tuner = kt.BayesianOptimization(
+        hypermodel=lambda hp: build_model(hp, n_timesteps, n_features, n_outputs),
+        objective='val_accuracy',
+        max_trials=20, #for testing
+        num_initial_points=10, 
+        directory='tuner_dir',
+        project_name=f'clstm_tuning_bayes_run{run_id}',  
+        overwrite=True
+    )
+    tuner.search(
+        trainX, trainy,
+        validation_data=(valX, valy),
+        epochs=200, #for testing
+        batch_size=2048,
+        callbacks=[tf.keras.callbacks.EarlyStopping(patience=3, restore_best_weights=False)],
+        verbose=2
+    )
+    best_hps = tuner.get_best_hyperparameters(num_trials=1)[0]
+\end{lstlisting}
+
+Đối với Hyperband: Sử dụng chiến lược phân bổ tài nguyên theo tỷ lệ (với factor=3), tập trung huấn luyện sâu hơn cho các cấu hình có hiệu suất tốt ở những epoch đầu. Cơ chế dừng sớm được nới lỏng đáng kể (patience=20) dựa trên val\_loss, cho phép mô hình có đủ không gian và thời gian để hội tụ qua các rung lắc của hàm mất mát. Cấu hình được thiết lập như đoạn mã nguồn dưới đây:
+
+\begin{lstlisting}[style=mypython, title={Hyperband config}]
+    tuner = kt.Hyperband(
+        hypermodel=lambda hp: build_model(hp, n_timesteps, n_features, n_outputs),
+        objective='val_accuracy',
+        max_epochs=200,#for testing
+        factor=3,
+        directory='tuner_dir',
+        project_name=f'clstm_tuning_hyperband_run{run_id}',
+        overwrite=True
+    )
+
+    stop_early = tf.keras.callbacks.EarlyStopping(
+        monitor='val_loss', patience=20, restore_best_weights=True
+    )
+    tuner.search(
+        trainX, trainy,
+        validation_data=(valX, valy),
+        epochs=200, #for testing
+        batch_size=2048,
+        callbacks=[stop_early],
+        verbose=2
+    )
+
+\end{lstlisting}
+Kết quả cho thấy Hyperband vượt trội hơn so với Bayesian Optimization, đạt được độ chính xác cao nhất là 93.281\% trên tập xác thực, trong khi Bayesian Optimization chỉ đạt 92.162\%. Điều này có thể được giải thích bởi khả năng của Hyperband trong việc phân bổ tài nguyên hiệu quả hơn và cho phép các cấu hình có tiềm năng hội tụ lâu hơn trước khi bị loại bỏ, đặc biệt là trong bối cảnh mô hình C-LSTM có nhiều tham số cần tối ưu hóa.
+\begin{table}[]
+\centering
+\setlength{\tabcolsep}{3pt}
+\caption{Compare HPO }
+\begin{tabular}{|c|c|c|c|c|c|}
+\hline
+\multicolumn{1}{|l|}{\textit{\textbf{HPO \textbackslash Result}}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}LSTM\\  Unit\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Dropout-\\ Recurrent \\ dropout\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Learning\\  rate\end{tabular}} &
+  \textbf{Optimizer} &
+  \textbf{Acc} \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Bayesian \\  set 1\end{tabular}} & 32  & 0.1-0.2 & \begin{tabular}[c]{@{}c@{}}0.0029591\\ 736434515996\end{tabular} & Adam    & 91.653 \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Bayesian\\  set 2\end{tabular}}  & 64  & 0.2-0.2 & \begin{tabular}[c]{@{}c@{}}0.0027568\\ 210330104867\end{tabular} & Adam    & 92.162 \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Bayesian \\ set 3\end{tabular}}  & 128 & 0.5-0.2 & 0.01                                                             & Adam    & 91.788 \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 1\end{tabular}} & 64  & 0.1-0.1 & \begin{tabular}[c]{@{}c@{}}0.0095511\\ 53000449404\end{tabular}  & Adam    & 92.603 \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 2\end{tabular}} & 96  & 0.3-0.2 & \begin{tabular}[c]{@{}c@{}}0.0045454\\ 16702014981\end{tabular}  & Adam    & 93.281 \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 3\end{tabular}} & 96  & 0.1-0.1 & \begin{tabular}[c]{@{}c@{}}0.0046276\\ 02634393576\end{tabular}  & Rmsprop & 91.890 \\ \hline
+\end{tabular}
+\label{HPO_result}
+\end{table}
+
+Trong 3 tập cấu hình tốt nhất được đề xuất, tập 2 mang lại hiệu suất cao nhất với độ chính xác đạt 92.162\%. Cấu hình này sử dụng 64 khối LSTM, tỷ lệ dropout và recurrent dropout đều ở mức 0.2, kết hợp với tốc độ học (learning rate) xấp xỉ 0.0027 bằng bộ tối ưu hóa Adam.
+Khi tăng số lượng khối LSTM lên 128 (tập 3), mặc dù tỷ lệ dropout đã được đẩy lên mức cao (0.5) để chống quá khớp, độ chính xác vẫn giảm nhẹ xuống 91.788\%. Nguyên nhân chính có thể do tốc độ học được chọn quá lớn (0.01), khiến mô hình trượt khỏi điểm cực tiểu toàn cục trong quá trình tối ưu trọng số.
+Thuật toán Hyperband cho thấy sự vượt trội rõ rệt trong thực nghiệm này khi tìm ra được cấu hình đạt điểm số cao nhất toàn cục. Tập 2 của Hyperband đạt độ chính xác lên tới 93.281\%, sử dụng 96 khối LSTM, tỷ lệ dropout 0.3, recurrent dropout 0.2, và tốc độ học khoảng 0.0045 (Adam).
+Bên cạnh đó, tập 3 ghi nhận trường hợp duy nhất mạng đề xuất sử dụng bộ tối ưu hóa RMSprop thay vì Adam. Tuy nhiên, độ chính xác của cấu hình này chỉ đạt 91.890\%, cho thấy bộ tối ưu hóa Adam vẫn là sự lựa chọn phù hợp và ổn định hơn cho cấu trúc bài toán này.
+Sự chênh lệch về hiệu suất giữa cấu hình tốt nhất của Hyperband (93.281\%) và Bayesian Optimization (92.162\%) chủ yếu đến từ chiến lược thiết lập Early Stopping. Việc Bayesian áp dụng patience=3 có thể đã vô tình ngắt sớm quá trình huấn luyện của nhiều cấu hình tiềm năng trước khi chúng thực sự hội tụ. Ngược lại, Hyperband với patience=20 và cơ chế lưu lại trọng số tốt nhất (restore\_best\_weights=True) đã cho phép mạng C-LSTM tìm được điểm tối ưu sâu hơn.
+Tuy nhiên, cũng cần phải đánh giá cao tập tìm kiếm từ thuật toán Bayesian Optimization khi nó đã thành công trong việc khám phá ra một cấu trúc ẩn mang tính tối ưu hóa cao về mặt tài nguyên tính toán. Cụ thể, cấu hình tốt nhất của Bayesian (tập 2) chỉ sử dụng một số lượng ít các khối LSTM (64 khối) nhưng vẫn cho ra độ chính xác xấp xỉ và bám rất sát các mô hình có cấu trúc phức tạp, số lượng LSTM dày đặc hơn (như 96 khối của Hyperband hay 128 khối). Điều này minh chứng rằng không gian tìm kiếm của Bayesian đã hoạt động hiệu quả trong việc tìm ra sự cân bằng (trade-off) hoàn hảo giữa độ tinh gọn của kiến trúc và hiệu suất dự đoán.
+Dựa trên các kết quả phân tích đa chiều, cấu hình Hyperband tập 2 (ưu tiên hiệu suất tuyệt đối) được lựa chọn làm thiết lập siêu tham số tối ưu cuối cùng để tiến hành các bước đánh giá chuyên sâu và lượng tử hóa mô hình (quantization) tiếp theo.
+Từ các kết quả phân tích trên, cấu hình Hyperband tập 2 được lựa chọn làm thiết lập siêu tham số tối ưu cuối cùng để tiến hành các bước đánh giá chuyên sâu và lượng tử hóa mô hình (quantization) tiếp theo.
+
+
+Với phần quantization aware training
+
+Mô hình lượng tử hóa (Quantization-Aware Training - QAT) dựa trên kiến trúc C-LSTM tối ưu (96 khối LSTM). Mô hình sử dụng chiến lược lượng tử hóa lai (hybrid precision) để tối ưu dung lượng mà vẫn giữ được độ chính xác:1. Cấu hình lượng tử hóa (Quantizers) Trọng số và Bias: Lượng tử hóa xuống 8-bit (integer=0, symmetric=1) nhằm tối ưu kích thước mô hình.Hàm kích hoạt và trạng thái LSTM (States): Giữ ở mức 16-bit để tránh tràn số và bảo toàn thông tin chuỗi thời gian.2. Chi tiết cấu trúc mạngKhối đầu vào: Dữ liệu đi qua lớp QActivation 16-bit (cấp 4-bit phần nguyên) để tương thích với biên độ tín hiệu cảm biến đầu vào.Khối CNN (Trích xuất đặc trưng): Gồm 2 lớp QConv2D (16 filters, trọng số 8-bit).Lớp 1 (kernel $5 \times 1$) trích xuất đặc trưng thời gian, kết hợp MaxPooling2D để giảm chiều.Lớp 2 (Bottleneck, kernel $1 \times 9$) gộp đặc trưng không gian, sau đó dùng Reshape chuyển về dạng chuỗi 2D chuẩn bị cho LSTM.Khối LSTM: Sử dụng 96 units. Trọng số ép về 8-bit, trạng thái giữ 16-bit. Tham số unroll=True được bật để tăng tốc độ suy luận khi triển khai phần cứng, kết hợp L2 Regularization (1e-4) để giảm overfitting sinh ra do nhiễu lượng tử.Khối Output: Gồm 2 lớp QDense (lớp ẩn 96 units và lớp phân loại đầu ra). Cả hai đều dùng trọng số 8-bit, kích hoạt 16-bit và kết thúc bằng hàm softmax để xuất xác suất dự đoán.
+\begin{lstlisting}[style=mypython, title={Bayesian config}]
+    weight_quantizer = quantized_bits(bits=8, integer=0, symmetric=1, alpha=1)
+    state_quantizer = quantized_bits(bits=16, integer=0, symmetric=1, alpha=1)
+    act_16 = 'quantized_relu(16)'
+
+    qat_model = Sequential([
+    Input(shape=(n_timesteps, n_features, 1)),
+    
+    QActivation(quantized_bits(bits=16, integer=4, symmetric=1), name='input_int16'),
+
+    # ===== CNN 1 =====
+    QConv2D(
+        16, (5,1),
+        padding='same',
+        kernel_quantizer=weight_quantizer, 
+        bias_quantizer=weight_quantizer   
+
+    ),
+    QActivation(act_16), 
+
+    MaxPooling2D(pool_size=(2,1)),
+
+    # ===== CNN 2 (BOTTLENECK) =====
+    QConv2D(
+        16, kernel_size=(1, 9), 
+        padding='valid',
+        kernel_quantizer=weight_quantizer, 
+        bias_quantizer=weight_quantizer   
+    ),
+    QActivation(act_16),
+    
+    Reshape((n_timesteps // 2, 16)),
+
+    # ===== LSTM =====
+    QLSTM(
+        96,
+        return_sequences=False,
+        unroll=True,
+        kernel_quantizer=weight_quantizer,
+        recurrent_quantizer=weight_quantizer,
+        bias_quantizer=weight_quantizer,      
+        state_quantizer=state_quantizer,      
+        kernel_regularizer=regularizers.l2(1e-4),
+        recurrent_regularizer=regularizers.l2(1e-4)
+    ),
+    QActivation(act_16), 
+
+    # ===== DENSE 1 =====
+    QDense(
+        96,
+        kernel_quantizer=weight_quantizer, 
+        bias_quantizer=weight_quantizer    
+    ),
+    QActivation(act_16),
+
+    # ===== DENSE 2 (OUTPUT) =====
+    QDense(
+        n_outputs,
+        kernel_quantizer=weight_quantizer, 
+        bias_quantizer=weight_quantizer    
+    ),
+    Activation('softmax')
+\end{lstlisting}
+
+  Chỉ số đánh giá
+\begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/ori_C_LSTM_training_loss.png}}
+    \vspace*{1mm}
+    \caption{Loss and Accuracy curves during training for full-precision C-LSTM model}
+\end{figure}
+
+  Chỉ số đánh giá
+\begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss.png}}
+    \vspace*{1mm}
+    \caption{Loss and Accuracy curves during training for quantization-aware trained C-LSTM model}
+\end{figure}
+
+    So sánh tất cả mô hình C-LSM bằng accuracy, precision/recall/F1-score, tài nguyên, RAM và inference latency
+
+
+\end{document}

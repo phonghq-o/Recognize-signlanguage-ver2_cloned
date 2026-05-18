@@ -1,0 +1,35 @@
+\documentclass[12pt]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{subfiles}
+\usepackage{listings}
+\usepackage[table,xcdraw]{xcolor}
+\usepackage{xcolor}
+\usepackage[framemethod=tikz]{mdframed} % Thêm gói vẽ khung hỗ trợ ngắt trang tốt nhất
+
+\lstdefinestyle{mypython}{
+    language=Python,
+    basicstyle=\ttfamily\scriptsize
+    keywordstyle=\color{blue},
+    stringstyle=\color{red},
+    commentstyle=\color{green!50!black},
+    showstringspaces=false,
+    breaklines=true,
+    tabsize=4,
+    frame=tb
+}
+\graphicspath{{img/}{../img/}}
+
+\begin{document}
+
+\subfile{00-outline}
+\subfile{01-introduction}
+\subfile{02-background}
+\subfile{03-method}
+\subfile{04-experiments}
+
+\end{document}

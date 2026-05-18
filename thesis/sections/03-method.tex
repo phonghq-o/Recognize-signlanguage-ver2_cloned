@@ -1,0 +1,119 @@
+\documentclass[./thesis.tex]{subfiles}
+\begin{document}
+
+\chapter{Phương pháp đề xuất}
+\section{Hướng tiếp cận về thiết kế và tối ưu mô hình học máy}
+Trong các bài toán xử lý dữ liệu chuỗi thời gian, mô hình LSTM thường được sử dụng nhờ khả năng học các phụ thuộc dài hạn thông qua cơ chế bộ nhớ và các cổng điều khiển. Tuy nhiên, khi áp dụng trực tiếp LSTM trên dữ liệu cảm biến thô, mô hình phải xử lý đồng thời cả việc trích xuất đặc trưng và mô hình hóa quan hệ theo thời gian, điều này có thể làm giảm hiệu quả học và tăng độ phức tạp của không gian tham số. Do đó, một hướng tiếp cận hiệu quả là tách hai nhiệm vụ này thành hai giai đoạn riêng biệt thông qua việc kết hợp LSTM với mạng tích chập, hình thành kiến trúc C-LSTM.
+
+Cụ thể, trong phương pháp đề xuất, dữ liệu đầu vào dạng chuỗi thời gian từ các cảm biến (flex sensor và IMU) trước tiên được đưa qua các lớp CNN 1D để thực hiện trích xuất đặc trưng cục bộ. Các lớp tích chập đóng vai trò như các bộ lọc học được, có khả năng phát hiện các mẫu quan trọng trong tín hiệu như biến đổi ngắn hạn, nhiễu hoặc các đặc trưng đặc trưng của từng cử chỉ. Nhờ đó, dữ liệu đầu vào được biến đổi từ dạng tín hiệu thô sang một không gian đặc trưng có tính trừu tượng cao hơn và ít nhiễu hơn.
+
+Sau bước trích xuất đặc trưng, các feature maps thu được được đưa vào các lớp LSTM để tiếp tục mô hình hóa các phụ thuộc theo thời gian. LSTM trong kiến trúc này không còn phải xử lý trực tiếp dữ liệu thô, mà thay vào đó tập trung vào việc học mối quan hệ giữa các đặc trưng đã được trích xuất. Điều này giúp cải thiện khả năng học của mô hình, đồng thời giảm yêu cầu về số lượng tham số so với việc sử dụng LSTM thuần túy.
+
+Việc chuyển từ LSTM sang C-LSTM mang lại một số lợi ích quan trọng. Thứ nhất, khả năng trích xuất đặc trưng của CNN giúp giảm nhiễu và tăng tính phân biệt của dữ liệu đầu vào. Thứ hai, việc tách biệt rõ ràng giữa trích xuất đặc trưng và mô hình hóa chuỗi giúp mô hình hội tụ nhanh hơn và ổn định hơn trong quá trình huấn luyện. Thứ ba, kiến trúc này cho phép linh hoạt điều chỉnh từng thành phần (CNN hoặc LSTM) để tối ưu theo yêu cầu cụ thể của bài toán và phần cứng triển khai.
+
+Trong phạm vi đề tài, hướng tiếp cận C-LSTM được lựa chọn nhằm tận dụng đồng thời khả năng học đặc trưng cục bộ của CNN và khả năng mô hình hóa chuỗi của LSTM, từ đó nâng cao hiệu năng trong bài toán nhận diện ngôn ngữ ký hiệu dựa trên dữ liệu cảm biến. Kiến trúc này cũng tạo điều kiện thuận lợi cho việc áp dụng các kỹ thuật tối ưu và nén mô hình, giúp đảm bảo khả năng triển khai hiệu quả trên các thiết bị nhúng như ESP32-S3.
+
+Việc chuyển đổi từ LSTM sang kiến trúc C-LSTM cho phép tách biệt hiệu quả giữa quá trình trích xuất đặc trưng và mô hình hóa chuỗi, từ đó nâng cao hiệu năng và tính khả thi khi triển khai trong các hệ thống nhận diện ngôn ngữ ký hiệu trên thiết bị nhúng.
+
+\section{Kiến trúc hệ thống}
+Kiến trúc hệ thống cho quá trình thiết kế và tối ưu mô hình học máy trong đề tài được xây dựng tập trung vào pipeline xử lý dữ liệu và huấn luyện mô hình trên các tập dữ liệu chuẩn, cụ thể là tập dữ liệu HAR (Human Activity Recognition). Mục tiêu của kiến trúc này là xây dựng một quy trình tối ưu hóa mô hình có tính tổng quát cao, từ đó làm cơ sở cho việc triển khai trên các hệ thống thực tế ở các giai đoạn sau.
+
+Ở giai đoạn đầu, dữ liệu HAR được sử dụng làm đầu vào cho hệ thống. Dữ liệu này bao gồm các chuỗi tín hiệu cảm biến đa chiều theo thời gian, thường được thu thập từ gia tốc kế và con quay hồi chuyển. Trước khi đưa vào mô hình, dữ liệu được xử lý thông qua các bước tiền xử lý như chuẩn hóa (normalization), phân đoạn theo cửa sổ thời gian (sliding window) và tái định dạng để phù hợp với đầu vào của mô hình học sâu. Giai đoạn này nhằm đảm bảo tính nhất quán của dữ liệu và cải thiện khả năng học của mô hình.
+
+Tiếp theo, mô hình cơ sở được xây dựng dựa trên kiến trúc LSTM, đóng vai trò như một baseline để đánh giá hiệu năng ban đầu. Từ mô hình này, hệ thống tiến hành mở rộng sang kiến trúc C-LSTM bằng cách bổ sung các lớp CNN phía trước nhằm trích xuất đặc trưng cục bộ từ dữ liệu chuỗi. Sự chuyển đổi này cho phép mô hình tách biệt giữa quá trình trích xuất đặc trưng và mô hình hóa quan hệ theo thời gian, từ đó nâng cao hiệu quả học.
+
+Sau khi xác định kiến trúc mô hình, hệ thống tiến hành tối ưu hóa thông qua hai thành phần chính: tối ưu siêu tham số và tối ưu mô hình. Đối với tối ưu siêu tham số, các phương pháp như Hyperband và Bayesian Optimization được áp dụng để tìm kiếm các cấu hình tối ưu cho các tham số như số lớp, số lượng filter, kích thước kernel, số đơn vị LSTM và learning rate. Quá trình này giúp cải thiện hiệu năng mô hình một cách có hệ thống thay vì dựa vào thử nghiệm thủ công.
+
+Song song với đó, các kỹ thuật nén và tối ưu mô hình, đặc biệt là Quantization-Aware Training (QAT), được áp dụng nhằm giảm độ phức tạp của mô hình và chuẩn bị cho việc triển khai trên các thiết bị hạn chế tài nguyên. Trong giai đoạn này, mô hình được huấn luyện với mô phỏng lượng tử hóa, giúp duy trì độ chính xác sau khi chuyển sang biểu diễn số nguyên.
+
+Cuối cùng, các mô hình sau khi tối ưu được đánh giá dựa trên các tiêu chí như độ chính xác (accuracy), kích thước mô hình (model size) và chi phí tính toán (computational cost). Việc sử dụng dataset HAR trong giai đoạn này giúp đảm bảo tính khách quan và khả năng so sánh giữa các phương pháp, đồng thời cung cấp một nền tảng chuẩn để đánh giá hiệu quả của các kỹ thuật tối ưu.
+
+Tổng thể, kiến trúc hệ thống trong giai đoạn này được thiết kế như một pipeline tối ưu hóa mô hình học máy độc lập với phần cứng, tập trung vào việc cải thiện hiệu năng và hiệu quả của mô hình trên dữ liệu chuẩn. Điều này tạo tiền đề quan trọng cho việc chuyển giao mô hình sang các ứng dụng thực tế trong các giai đoạn tiếp theo của đề tài.
+
+\section{Thiết kế mô hình}
+Trong đề tài này, kiến trúc mô hình được xây dựng dựa trên hướng tiếp cận CNN-LSTM, tham khảo từ bài báo “Short-Term Load Forecasting: A Comprehensive Review and Simulation Study With CNN-LSTM Hybrids Approach”. Mặc dù bài báo gốc tập trung vào bài toán dự báo phụ tải điện, cấu trúc mô hình được đề xuất có tính tổng quát cao đối với dữ liệu chuỗi thời gian, do đó có thể được điều chỉnh và áp dụng hiệu quả cho bài toán phân loại dữ liệu cảm biến trong tập HAR.
+
+Cụ thể, mô hình được thiết kế theo dạng pipeline gồm hai thành phần chính: khối trích xuất đặc trưng bằng CNN và khối mô hình hóa chuỗi bằng LSTM. Ở giai đoạn đầu, dữ liệu đầu vào dạng chuỗi thời gian đa chiều được đưa qua một hoặc nhiều lớp tích chập 1D. Các lớp CNN này sử dụng nhiều bộ lọc với kích thước kernel khác nhau nhằm trích xuất các đặc trưng cục bộ trong tín hiệu, chẳng hạn như các biến đổi ngắn hạn hoặc các mẫu lặp theo thời gian. Ngoài ra, các lớp pooling có thể được sử dụng để giảm chiều dữ liệu và loại bỏ nhiễu, đồng thời giữ lại các đặc trưng quan trọng.
+
+Sau khi qua khối CNN, dữ liệu được biến đổi thành các chuỗi đặc trưng (feature sequences) và được đưa vào khối LSTM. Tại đây, LSTM thực hiện việc học các phụ thuộc theo thời gian thông qua cơ chế trạng thái ẩn và bộ nhớ, cho phép mô hình nắm bắt được các mối quan hệ động giữa các đặc trưng đã được trích xuất. Việc sử dụng LSTM sau CNN giúp mô hình tận dụng được cả thông tin cục bộ và thông tin dài hạn trong chuỗi dữ liệu.
+
+Dựa trên bài báo tham khảo, một số nguyên tắc thiết kế quan trọng được áp dụng trong mô hình bao gồm: (i) sử dụng CNN để giảm nhiễu và tăng khả năng biểu diễn trước khi đưa vào LSTM, (ii) giữ số lượng lớp ở mức hợp lý để tránh overfitting và giảm chi phí tính toán, và (iii) điều chỉnh kích thước kernel và số lượng filter phù hợp với đặc tính của dữ liệu đầu vào. Tuy nhiên, trong phạm vi đề tài, mô hình đã được điều chỉnh theo hướng đơn giản hóa nhằm phù hợp với yêu cầu tối ưu và triển khai trên thiết bị hạn chế tài nguyên.
+
+Ngoài ra, các thành phần như dropout và batch normalization cũng có thể được tích hợp vào mô hình nhằm cải thiện khả năng tổng quát hóa và ổn định quá trình huấn luyện. Các siêu tham số của mô hình, bao gồm số lớp CNN, số filter, kích thước kernel, số đơn vị LSTM và learning rate, được xác định thông qua các kỹ thuật tối ưu siêu tham số như Hyperband và Bayesian Optimization đã trình bày trước đó.
+
+Như vậy, mô hình được đề xuất là một biến thể của kiến trúc CNN-LSTM, được điều chỉnh từ các nghiên cứu trước nhằm phù hợp với bài toán phân loại dữ liệu chuỗi thời gian trong tập HAR, đồng thời tạo nền tảng cho việc áp dụng các kỹ thuật tối ưu và nén mô hình trong các bước tiếp theo của đề tài.
+
+\section{Pipeline}
+Data -> Training -> Optimization -> Deployment
+
+Pipeline của hệ thống được xây dựng như một chuỗi các bước xử lý liên tiếp, nhằm chuyển đổi dữ liệu đầu vào thành mô hình học máy đã được tối ưu, sẵn sàng cho việc triển khai. Toàn bộ pipeline được thiết kế theo hướng mô-đun hóa, bao gồm các giai đoạn chính: tiền xử lý dữ liệu, xây dựng mô hình, tối ưu siêu tham số, nén mô hình và đánh giá hiệu năng.
+
+Ở giai đoạn đầu, dữ liệu từ tập HAR được đưa vào hệ thống và trải qua bước tiền xử lý. Quá trình này bao gồm chuẩn hóa dữ liệu nhằm đưa các giá trị về cùng một thang đo, phân đoạn chuỗi thời gian thành các cửa sổ có độ dài cố định (sliding window), và tổ chức lại dữ liệu thành định dạng phù hợp với đầu vào của mô hình. Bước này đóng vai trò quan trọng trong việc đảm bảo tính ổn định và khả năng học của mô hình trong các giai đoạn tiếp theo.
+
+Tiếp theo, mô hình cơ sở được xây dựng dựa trên kiến trúc LSTM, đóng vai trò làm baseline để đánh giá hiệu năng ban đầu. Từ đó, pipeline tiếp tục mở rộng sang kiến trúc C-LSTM bằng cách bổ sung các lớp CNN phía trước, giúp cải thiện khả năng trích xuất đặc trưng từ dữ liệu chuỗi. Mô hình hoàn chỉnh bao gồm 3 lớp CNN và 3 lớp LSTM, được thiết kế để khai thác đồng thời thông tin cục bộ và phụ thuộc theo thời gian.
+
+Sau khi xác định kiến trúc mô hình, pipeline chuyển sang giai đoạn tối ưu siêu tham số. Tại đây, các phương pháp như Hyperband và Bayesian Optimization được sử dụng để tìm kiếm cấu hình tối ưu cho các siêu tham số quan trọng như số lượng filter, kích thước kernel, số đơn vị LSTM và learning rate. Quá trình này giúp cải thiện hiệu năng mô hình một cách hệ thống và giảm phụ thuộc vào thử nghiệm thủ công.
+
+Song song với tối ưu siêu tham số, pipeline tiếp tục áp dụng các kỹ thuật nén và tối ưu mô hình, đặc biệt là Quantization-Aware Training (QAT). Trong giai đoạn này, mô hình được huấn luyện với mô phỏng lượng tử hóa nhằm giảm kích thước và độ phức tạp tính toán, đồng thời duy trì độ chính xác ở mức cao. Đây là bước quan trọng nhằm chuẩn bị cho việc triển khai mô hình trên các thiết bị có tài nguyên hạn chế.
+
+Cuối cùng, các mô hình sau khi tối ưu được đánh giá dựa trên nhiều tiêu chí, bao gồm độ chính xác (accuracy), kích thước mô hình (model size) và chi phí tính toán (computational cost). Kết quả đánh giá được sử dụng để lựa chọn mô hình phù hợp nhất, đảm bảo cân bằng giữa hiệu năng và khả năng triển khai.
+
+Tổng thể, pipeline được thiết kế như một quy trình khép kín từ dữ liệu đầu vào đến mô hình tối ưu, cho phép đánh giá và cải tiến mô hình một cách có hệ thống. Việc sử dụng dataset HAR trong pipeline giúp đảm bảo tính khách quan và khả năng so sánh, đồng thời tạo nền tảng vững chắc cho việc chuyển giao mô hình sang các ứng dụng thực tế trong các giai đoạn tiếp theo của đề tài.
+
+\section{QAT áp dụng như thế nào}
+Trong quá trình tối ưu mô hình cho mục tiêu triển khai trên vi điều khiển ESP32-S3, kỹ thuật Quantization-Aware Training (QAT) được áp dụng kết hợp chặt chẽ với việc khai thác các đặc tính phần cứng của thiết bị nhằm đạt hiệu năng suy luận tối ưu. Cụ thể, trong cấu hình của đề tài, QAT được sử dụng theo hướng lượng tử hóa các trọng số của mô hình (weights) về dạng số nguyên, trong khi các giá trị kích hoạt (activations) vẫn được giữ ở dạng số thực (float32). Cách tiếp cận này giúp giảm đáng kể kích thước mô hình và chi phí truy cập bộ nhớ, đồng thời hạn chế sai số tích lũy trong quá trình lan truyền tín hiệu qua các lớp.
+
+Việc chỉ lượng tử hóa trọng số đặc biệt phù hợp với kiến trúc phần cứng của ESP32-S3, vốn được trang bị cả FPU (Floating Point Unit) và các tập lệnh SIMD (Single Instruction Multiple Data). Các trọng số sau khi được lượng tử hóa về dạng int8 có thể được xử lý hiệu quả thông qua các phép toán SIMD, cho phép thực hiện đồng thời nhiều phép nhân–cộng trong một chu kỳ lệnh, từ đó tăng tốc đáng kể các phép toán trong các lớp CNN và fully connected. Đồng thời, việc giữ activations ở dạng float32 cho phép tận dụng FPU để thực hiện các phép toán phi tuyến và lan truyền tín hiệu với độ chính xác cao, đặc biệt quan trọng đối với các thành phần nhạy cảm như LSTM.
+
+Sự kết hợp giữa QAT và đặc tính phần cứng tạo ra một chiến lược tối ưu lai (hybrid optimization), trong đó mỗi thành phần của mô hình được ánh xạ phù hợp với đơn vị xử lý tương ứng: các phép toán liên quan đến trọng số được tăng tốc bằng SIMD với dữ liệu int8, trong khi các phép toán liên quan đến activations được xử lý bởi FPU. Cách tiếp cận này không chỉ giúp cải thiện hiệu năng suy luận mà còn đảm bảo độ chính xác của mô hình không bị suy giảm đáng kể sau khi tối ưu.
+
+Ngoài ra, việc giảm kích thước trọng số thông qua lượng tử hóa còn giúp tối ưu việc sử dụng bộ nhớ Flash và RAM, từ đó cho phép triển khai các mô hình phức tạp hơn trong giới hạn tài nguyên của thiết bị. Khi kết hợp với các thư viện tối ưu như TensorFlow Lite Micro và ESP-NN, mô hình có thể khai thác hiệu quả các tập lệnh phần cứng, nâng cao thông lượng và giảm độ trễ suy luận.
+
+Như vậy, việc tích hợp QAT với tối ưu phần cứng trên ESP32-S3 không chỉ là một bước cải tiến riêng lẻ, mà là một chiến lược đồng bộ từ mức thuật toán đến mức triển khai, cho phép xây dựng các hệ thống học máy hiệu quả, phù hợp với các ứng dụng TinyML trong môi trường tài nguyên hạn chế.
+
+\section{Kiến trúc hệ thống cho ứng dụng}
+Phần ứng dụng thực tế được chia ra làm ba quá trình, tiền xử lý dữ liệu và huấn luyện và, phần triển khai mô hình lên phần cứng.
+
+\subsection{Phần tiền xử lý dữ liệu}
+Trong giai đoạn triển khai ứng dụng thực tế, kiến trúc hệ thống được mở rộng từ pipeline huấn luyện sang pipeline xử lý dữ liệu thời gian thực trên thiết bị. Mục tiêu của pipeline này là đảm bảo dữ liệu đầu vào được thu thập, xử lý và chuẩn hóa một cách ổn định trước khi đưa vào mô hình học máy đã được tối ưu.
+
+Quá trình bắt đầu từ bước thu thập dữ liệu (data acquisition), trong đó các cảm biến được sử dụng để ghi nhận liên tục trạng thái chuyển động và hình dạng của bàn tay. Dữ liệu thu thập bao gồm các tín hiệu dạng chuỗi theo thời gian với tần số lấy mẫu cố định, tạo thành các vector đặc trưng đa chiều tại mỗi thời điểm. Do đặc tính của cảm biến, dữ liệu thô thường chứa nhiễu và sai lệch, do đó không thể đưa trực tiếp vào mô hình học máy.
+
+Tiếp theo, dữ liệu được đưa qua bước lọc nhiễu (noise filtering) nhằm cải thiện chất lượng tín hiệu. Trong đề tài, các phương pháp lọc như Kalman Filter được áp dụng để làm mượt dữ liệu và giảm ảnh hưởng của nhiễu ngẫu nhiên. Quá trình này giúp ổn định các tín hiệu theo thời gian, đặc biệt đối với các thành phần có độ biến thiên cao, từ đó tạo ra dữ liệu đầu vào đáng tin cậy hơn cho mô hình.
+
+Sau bước lọc nhiễu, dữ liệu được xử lý thông qua giai đoạn chuẩn hóa (normalization). Mục tiêu của bước này là đưa các giá trị về cùng một thang đo, giúp mô hình học máy hoạt động ổn định và giảm sự phụ thuộc vào biên độ tuyệt đối của tín hiệu. Các kỹ thuật chuẩn hóa như min-max scaling hoặc z-score normalization có thể được áp dụng, tùy thuộc vào đặc tính của dữ liệu và cấu hình đã sử dụng trong quá trình huấn luyện.
+
+Tiếp theo, dữ liệu liên tục được phân đoạn thành các cửa sổ thời gian cố định thông qua kỹ thuật sliding window. Mỗi cửa sổ đại diện cho một đoạn tín hiệu có độ dài xác định và được xem như một mẫu đầu vào cho mô hình. Việc phân đoạn này cho phép chuyển đổi dữ liệu dòng (streaming data) thành các batch nhỏ, phù hợp với yêu cầu đầu vào của kiến trúc C-LSTM.
+
+\subsection{Huấn luyện mô hình}
+Sau khi dữ liệu được thu thập và tiền xử lý, các mẫu dữ liệu sẽ được đưa vào mô hình học máy để tiến hành huấn luyện. Trong giai đoạn này, hệ thống áp dụng các kỹ thuật tối ưu nhằm tìm ra cấu hình mô hình phù hợp nhất với đặc tính của tập dữ liệu. Cụ thể, phương pháp tối ưu siêu tham số (Hyperparameter Optimization – HPO) được sử dụng để tự động tìm kiếm các giá trị tối ưu cho các tham số như số lớp CNN, số lượng filter, kích thước kernel, số đơn vị LSTM và learning rate. Các phương pháp như Hyperband và Bayesian Optimization giúp thu hẹp không gian tìm kiếm một cách hiệu quả, từ đó cải thiện hiệu năng mô hình mà không cần thử nghiệm thủ công.
+
+Song song với quá trình tối ưu siêu tham số, kỹ thuật Quantization-Aware Training (QAT) được tích hợp trong quá trình huấn luyện nhằm chuẩn bị mô hình cho môi trường triển khai trên thiết bị nhúng. Trong cấu hình của đề tài, QAT được áp dụng theo hướng lượng tử hóa các trọng số của mô hình về dạng số nguyên, trong khi vẫn giữ nguyên các giá trị kích hoạt ở dạng số thực. Điều này giúp giảm kích thước mô hình và tăng hiệu quả tính toán mà vẫn đảm bảo độ chính xác khi suy luận.
+
+Sau khi hoàn tất quá trình huấn luyện và tối ưu, mô hình tốt nhất sẽ được lựa chọn dựa trên các tiêu chí đánh giá như độ chính xác, kích thước và chi phí tính toán. Mô hình này sau đó được chuyển đổi sang định dạng phù hợp (ví dụ TensorFlow Lite) và trích xuất dưới dạng có thể nhúng trực tiếp vào hệ thống nhúng.
+
+\subsection{Triển khai mô hình}
+Trong giai đoạn triển khai, mô hình sau khi được huấn luyện và tối ưu bằng Quantization-Aware Training (QAT) sẽ được chuyển đổi sang định dạng phù hợp để nhúng trực tiếp vào hệ thống nhúng. Cụ thể, mô hình được xuất dưới dạng TensorFlow Lite và sau đó được chuyển thành mảng C (C array), cho phép tích hợp trực tiếp vào firmware của vi điều khiển. Cách tiếp cận này giúp loại bỏ sự phụ thuộc vào hệ thống file và đảm bảo mô hình có thể được truy cập nhanh chóng từ bộ nhớ Flash của thiết bị.
+
+Để thực thi mô hình trên thiết bị, thư viện TensorFlow Lite Micro được sử dụng như một runtime chính. Mô hình dưới dạng mảng C sẽ được nạp vào bộ thông dịch (interpreter), nơi chịu trách nhiệm quản lý việc thực thi các toán tử trong đồ thị tính toán. Trong quá trình này, các toán tử (operators) cần được khai báo rõ ràng và lựa chọn phù hợp với kiến trúc mô hình, bao gồm các phép toán như convolution, fully connected và các thành phần cần thiết cho xử lý chuỗi. Do giới hạn tài nguyên của hệ thống nhúng, chỉ một tập con các toán tử được sử dụng nhằm giảm thiểu dung lượng bộ nhớ và chi phí tính toán.
+
+Bên cạnh đó, để tăng tốc quá trình suy luận, hệ thống tích hợp thêm thư viện ESP-NN, một thư viện tối ưu hóa dành riêng cho các vi điều khiển ESP32. ESP-NN cung cấp các cài đặt tối ưu cho các phép toán neural network, tận dụng các tập lệnh SIMD của ESP32-S3 để thực hiện song song nhiều phép toán trên dữ liệu số nguyên. Điều này đặc biệt hiệu quả khi kết hợp với mô hình đã được lượng tử hóa trọng số, cho phép các phép nhân–cộng được thực hiện nhanh hơn và tiết kiệm tài nguyên hơn.
+
+Sự kết hợp giữa TensorFlow Lite Micro và ESP-NN tạo ra một môi trường thực thi hiệu quả, trong đó TensorFlow Lite Micro đảm nhiệm vai trò quản lý và điều phối mô hình, còn ESP-NN đảm nhiệm việc tối ưu hóa các phép toán ở mức thấp. Nhờ đó, mô hình có thể đạt được hiệu năng suy luận cao với độ trễ thấp, đồng thời vẫn đảm bảo tiêu thụ năng lượng phù hợp với các hệ thống nhúng.
+
+Ngoài ra, việc sử dụng mô hình dưới dạng mảng C còn cho phép kiểm soát chặt chẽ việc phân bổ bộ nhớ thông qua cơ chế tensor arena của TensorFlow Lite Micro. Điều này giúp tối ưu hóa việc sử dụng RAM và tránh các vấn đề liên quan đến cấp phát động trong môi trường hạn chế tài nguyên.
+
+Việc chuyển đổi mô hình QAT sang dạng mảng C và triển khai thông qua TensorFlow Lite Micro kết hợp với ESP-NN cho phép tận dụng hiệu quả tài nguyên phần cứng của ESP32-S3, từ đó đạt được hiệu năng suy luận cao trong các hệ thống nhúng.
+
+\subsection{Ánh xạ đầu ra và phát âm thanh}
+Sau khi dữ liệu được đưa qua mô hình và thực hiện suy luận, đầu ra của hệ thống được biểu diễn dưới dạng vector one-hot, trong đó mỗi phần tử tương ứng với một lớp (class) cụ thể trong bài toán phân loại. Giá trị lớn nhất trong vector này xác định nhãn dự đoán của mô hình, đại diện cho một ký hiệu hoặc một đơn vị ngôn ngữ đã được định nghĩa trước trong hệ thống.
+
+Từ kết quả phân loại này, hệ thống thực hiện bước ánh xạ (mapping) từ nhãn dự đoán sang nội dung ngôn ngữ tương ứng, thường ở dạng văn bản. Mỗi nhãn sẽ được liên kết với một chuỗi ký tự hoặc một câu hoàn chỉnh, phản ánh ý nghĩa của cử chỉ ngôn ngữ ký hiệu đã được nhận diện. Để phục vụ cho việc phát âm thanh, các nội dung văn bản này được chuyển đổi trước thành các file âm thanh thông qua kỹ thuật Text-to-Speech (TTS) trong giai đoạn chuẩn bị dữ liệu. Các file âm thanh này được lưu trữ sẵn trong bộ nhớ của hệ thống, giúp giảm tải chi phí tính toán trong thời gian thực.
+
+Khi một nhãn được dự đoán, hệ thống sẽ truy xuất file âm thanh tương ứng và tiến hành phát lại thông qua phần cứng âm thanh. Trong đề tài, việc xuất âm thanh được thực hiện thông qua giao tiếp I2S (Inter-IC Sound), một chuẩn truyền dữ liệu số phổ biến cho các thiết bị âm thanh nhúng. Module I2S cho phép truyền dữ liệu âm thanh số từ vi điều khiển đến bộ giải mã âm thanh (DAC) hoặc module khuếch đại, từ đó phát ra loa.
+
+Việc sử dụng I2S mang lại nhiều lợi ích như độ trễ thấp, chất lượng âm thanh ổn định và khả năng truyền dữ liệu liên tục với tốc độ cao, phù hợp với các ứng dụng thời gian thực. Kết hợp với việc sử dụng các file âm thanh được tạo sẵn, hệ thống có thể phản hồi nhanh chóng và chính xác, đảm bảo trải nghiệm người dùng trong quá trình giao tiếp.
+
+Việc ánh xạ đầu ra mô hình từ dạng one-hot sang tín hiệu âm thanh thông qua TTS và giao tiếp I2S cho phép hệ thống hiện thực hóa quá trình chuyển đổi từ ngôn ngữ ký hiệu sang giọng nói một cách hiệu quả và theo thời gian thực.
+
+\end{document}

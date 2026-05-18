@@ -1,0 +1,154 @@
+\documentclass[./thesis.tex]{subfiles}
+\begin{document}
+
+\chapter*{Đề cương luận văn}
+
+\section*{Phần mở đầu (Front Matter)}
+\begin{enumerate}
+  \item Trang bìa
+  \begin{itemize}
+    \item Tên trường, khoa
+    \item Tên đề tài
+    \item Tên sinh viên, MSSV
+    \item GVHD
+    \item Năm
+  \end{itemize}
+  \item Trang phụ bìa (nếu có)
+  \item Lời cam đoan
+  \begin{itemize}
+    \item Cam kết nội dung là do bạn thực hiện
+  \end{itemize}
+  \item Lời cảm ơn
+  \item Tóm tắt (Abstract)
+  \begin{itemize}
+    \item Nêu:
+    \item Bài toán
+    \item Phương pháp
+    \item Kết quả chính
+  \end{itemize}
+  \item Mục lục (Table of Contents)
+  \item Danh sách hình (List of Figures)
+  \item Danh sách bảng (List of Tables)
+  \item Danh sách từ viết tắt (nếu có)
+\end{enumerate}
+
+\section*{Nội dung chính (Main Content)}
+\begin{enumerate}
+  \item Chương 1: Giới thiệu (Introduction)
+  \begin{itemize}
+    \item Lý do chọn đề tài
+    \item Bài toán
+    \item Mục tiêu
+    \item Phạm vi nghiên cứu
+    \item Đóng góp chính
+    \item Cấu trúc luận văn
+    \item Với bạn: có thể nói về:
+    \begin{itemize}
+      \item AI on edge (ESP32-S3)
+      \item Giới hạn phần cứng
+      \item Nhu cầu tối ưu model
+    \end{itemize}
+  \end{itemize}
+  \item Chương 2: Cơ sở lý thuyết (Background / Literature Review)
+  \begin{itemize}
+    \item Tổng quan các nghiên cứu liên quan
+    \item Các mô hình:
+    \begin{itemize}
+      \item CNN
+      \item LSTM
+      \item GRU
+      \item Transformer
+    \end{itemize}
+    \item Các kỹ thuật:
+    \begin{itemize}
+      \item Quantization (QAT)
+      \item TinyML
+    \end{itemize}
+    \item So sánh các hướng tiếp cận
+    \item Đây là phần cực quan trọng để thể hiện bạn đọc paper.
+  \end{itemize}
+  \item Chương 3: Phương pháp đề xuất (Methodology)
+  \begin{itemize}
+    \item Kiến trúc hệ thống
+    \item Thiết kế model
+    \item Pipeline: Data -> Training -> Optimization -> Deployment
+    \item Chi tiết:
+    \begin{itemize}
+      \item Kiến trúc CNN-LSTM / GRU / Transformer
+      \item QAT áp dụng như thế nào
+      \item Tối ưu cho ESP32-S3
+    \end{itemize}
+    \item Đây là phần đóng góp chính của bạn
+  \end{itemize}
+  \item Chương 4: Thực nghiệm và kết quả (Experiments \& Results)
+  \begin{itemize}
+    \item Dataset sử dụng
+    \item Cách train model
+    \item Metrics:
+    \begin{itemize}
+      \item Accuracy
+      \item Latency
+      \item Memory usage
+    \end{itemize}
+    \item So sánh:
+    \begin{itemize}
+      \item Trước và sau tối ưu
+      \item So với paper khác
+    \end{itemize}
+    \item Với embedded:
+    \begin{itemize}
+      \item Flash size
+      \item RAM usage
+      \item FPS / inference time
+    \end{itemize}
+  \end{itemize}
+  \item Chương 5: Triển khai hệ thống (Implementation / Deployment)
+  \begin{itemize}
+    \item Phần cứng:
+    \begin{itemize}
+      \item ESP32-S3
+      \item Sensor (flex, radar, IMU...)
+    \end{itemize}
+    \item Phần mềm:
+    \begin{itemize}
+      \item ESP-IDF / TFLite Micro
+    \end{itemize}
+    \item Tích hợp:
+    \begin{itemize}
+      \item AI model -> firmware
+      \item Demo thực tế
+    \end{itemize}
+  \end{itemize}
+  \item Chương 6: Kết luận và hướng phát triển (Conclusion \& Future Work)
+  \begin{itemize}
+    \item Tổng kết kết quả đạt được
+    \item Hạn chế
+    \item Hướng cải tiến:
+    \begin{itemize}
+      \item Model nhẹ hơn
+      \item Accuracy cao hơn
+      \item Real-time tốt hơn
+    \end{itemize}
+  \end{itemize}
+\end{enumerate}
+
+\section*{Phần cuối (Back Matter)}
+\begin{enumerate}
+  \item Tài liệu tham khảo (References)
+  \begin{itemize}
+    \item Format:
+    \begin{itemize}
+      \item IEEE (phổ biến cho kỹ thuật)
+      \item APA (ít dùng hơn)
+    \end{itemize}
+  \end{itemize}
+  \item Phụ lục (Appendix)
+  \begin{itemize}
+    \item Code
+    \item Chi tiết model
+    \item Thông số training
+    \item Datasheet phần cứng
+  \end{itemize}
+\end{enumerate}
+
+\end{document}
