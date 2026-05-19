@@ -1,3 +1,6 @@
 Lib_helper/
 esp32s3_amoled/dependencies.lock
+/thesis/sections/tmp/
+/thesis/sections/*.pdf
+!/thesis/sections/thesis.pdf
 

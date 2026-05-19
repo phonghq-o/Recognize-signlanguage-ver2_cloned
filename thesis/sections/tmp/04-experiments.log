@@ -1,4 +1,4 @@
-This is pdfTeX, Version 3.141592653-2.6-1.40.29 (MiKTeX 26.5) (preloaded format=pdflatex 2026.5.19)  19 MAY 2026 03:38
+This is pdfTeX, Version 3.141592653-2.6-1.40.29 (MiKTeX 26.5) (preloaded format=pdflatex 2026.5.19)  19 MAY 2026 18:07
 entering extended mode
  restricted \write18 enabled.
  %&-line parsing enabled.
@@ -951,10 +951,7 @@ File: t5cmtt.fd 1999/05/25 v2.5h Standard LaTeX font definitions
 )
 (C:\Program Files\MiKTeX\tex/latex/listings\lstlang1.sty
 File: lstlang1.sty 2025/11/14 1.11b listings language file
-) [2 <../img/dataset.png>]
-LaTeX Font Info:    Font shape `T5/cmtt/bx/n' in size <8> not available
-(Font)              Font shape `T5/cmtt/m/n' tried instead on input line 29.
- [3] [4] [5]
+) [2 <../img/dataset.png>] [3] [4] [5]
 
 LaTeX Warning: No positions in optional float specifier.
                Default added (so using `tbp') on input line 221.
@@ -969,54 +966,71 @@ LaTeX Font Info:    Trying to load font information for U+msb on input line 225
 
 (C:\Program Files\MiKTeX\tex/latex/amsfonts\umsb.fd
 File: umsb.fd 2013/01/14 v3.01 AMS symbols B
-) [6] [7] [8]
-<../img/ori_C_LSTM_training_loss.png, id=256, 731.73375pt x 304.13625pt>
+) [6] [7] [8] [9] [10]
+<../img/ori_C_LSTM_training_loss.png, id=309, 731.73375pt x 304.13625pt>
 File: ../img/ori_C_LSTM_training_loss.png Graphic file (type png)
 <use ../img/ori_C_LSTM_training_loss.png>
 Package pdftex.def Info: ../img/ori_C_LSTM_training_loss.png  used on input lin
-e 320.
+e 323.
 (pdftex.def)             Requested size: 390.0pt x 162.10101pt.
-
-
-LaTeX Warning: `!h' float specifier changed to `!ht'.
-
-<../img/qat_C_LSTM_training_loss.png, id=257, 724.95844pt x 295.85532pt>
+<../img/qat_C_LSTM_training_loss.png, id=310, 724.95844pt x 295.85532pt>
 File: ../img/qat_C_LSTM_training_loss.png Graphic file (type png)
 <use ../img/qat_C_LSTM_training_loss.png>
 Package pdftex.def Info: ../img/qat_C_LSTM_training_loss.png  used on input lin
-e 327.
+e 329.
 (pdftex.def)             Requested size: 390.0pt x 159.15907pt.
+
 
 LaTeX Warning: `!h' float specifier changed to `!ht'.
 
-[9] [10 <../img/ori_C_LSTM_training_loss.png> <../img/qat_C_LSTM_training_loss.
-png>]
+[11 <../img/ori_C_LSTM_training_loss.png>] [12 <../img/qat_C_LSTM_training_loss
+.png>] [13]
+Package hyperref Info: bookmark level for unknown lstlisting defaults to 0 on i
+nput line 424.
+ [14]
+<../img/install_pipeline.png, id=436, 555.57562pt x 311.66437pt>
+File: ../img/install_pipeline.png Graphic file (type png)
+<use ../img/install_pipeline.png>
+Package pdftex.def Info: ../img/install_pipeline.png  used on input line 454.
+(pdftex.def)             Requested size: 390.0pt x 218.7818pt.
+
+
+LaTeX Warning: Reference `code:embed_model' on page 15 undefined on input line 
+464.
+
+[15 <../img/install_pipeline.png>] [16] [17] [18] [19] [20]
 (C:\Users\vmchanh\Documents\GitHub\Recognize-signlanguage-ver2\thesis\sections\
 tmp\04-experiments.aux)
  ***********
 LaTeX2e <2025-11-01>
 L3 programming layer <2026-03-20>
  ***********
+
+
+LaTeX Warning: There were undefined references.
+
 Package rerunfilecheck Info: File `04-experiments.out' has not changed.
 (rerunfilecheck)             Checksum: 23D1351B0D25D86025D80394CCCF4148;1116.
  ) 
 Here is how much of TeX's memory you used:
- 24182 strings out of 467691
- 434537 string characters out of 5425048
- 1302561 words of memory out of 5000000
- 52590 multiletter control sequences out of 15000+600000
+ 24753 strings out of 467691
+ 443044 string characters out of 5425048
+ 1346014 words of memory out of 5000000
+ 52811 multiletter control sequences out of 15000+600000
  643768 words of font info for 72 fonts, out of 8000000 for 9000
  1141 hyphenation exceptions out of 8191
- 124i,17n,133p,863b,2203s stack positions out of 10000i,1000n,20000p,200000b,200000s
+ 124i,17n,133p,1721b,2209s stack positions out of 10000i,1000n,20000p,200000b,200000s
  <C:\Users\vmchanh\AppData\Local\MiKTeX\fonts/pk/ljfour/jknappen/ec/dpi600\tc
-rm1200.pk><C:/Users/vmchanh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnbx12
-.pfb><C:/Users/vmchanh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnbxti10.pf
-b><C:/Users/vmchanh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnr12.pfb><C:/
-Users/vmchanh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vntt12.pfb><C:/Users
-/vmchanh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vntt8.pfb>
-Output written on 04-experiments.pdf (10 pages, 1044917 bytes).
+rm1200.pk><C:/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmr12.pfb><C:
+/Program Files/MiKTeX/fonts/type1/public/amsfonts/cm/cmsy10.pfb><C:/Users/vmcha
+nh/AppData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnbx12.pfb><C:/Users/vmchanh/Ap
+pData/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnbxti10.pfb><C:/Users/vmchanh/AppDa
+ta/Roaming/MiKTeX/fonts/type1/vntex/vnr/vnr12.pfb><C:/Users/vmchanh/AppData/Roa
+ming/MiKTeX/fonts/type1/vntex/vnr/vntt12.pfb><C:/Users/vmchanh/AppData/Roaming/
+MiKTeX/fonts/type1/vntex/vnr/vntt8.pfb>
+Output written on 04-experiments.pdf (20 pages, 1296278 bytes).
 PDF statistics:
- 392 PDF objects out of 1000 (max. 8388607)
- 250 named destinations out of 1000 (max. 500000)
- 60 words of extra memory for PDF output out of 10000 (max. 10000000)
+ 858 PDF objects out of 1000 (max. 8388607)
+ 600 named destinations out of 1000 (max. 500000)
+ 65 words of extra memory for PDF output out of 10000 (max. 10000000)
 

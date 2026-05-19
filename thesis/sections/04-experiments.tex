@@ -25,7 +25,7 @@ Mỗi mẫu dữ liệu được biểu diễn dưới dạng tensor có kích t
 Dữ liệu được chia thành ba tập: Tập huấn luyện (Training set): 80\% dữ liệu gốc; Tập xác thực (Validation set): 20\% của tập huấn luyện, được tách bằng phương pháp stratified sampling để giữ nguyên phân bố nhãn; Tập kiểm thử (Test set): được giữ nguyên từ bộ dữ liệu gốc để đánh giá cuối cùng. Việc chia dữ liệu được thực hiện bằng hàm \texttt{train\_test\_split()} của scikit-learn với \texttt{random\_state = 42}.
 
 Cuối cùng, hàm load dataset được hiện thực như sau:
-\begin{lstlisting}[style=mypython, title={Load dataset}]
+\begin{lstlisting}[style=mypython, title={Load dataset},label={code:load_dataset}]
 def load_dataset_from_export(prefix='../../export', test_size=0.1, random_state=42):
 
 	export_path = prefix
@@ -163,7 +163,7 @@ Non-trainable params: 0
 \end{lstlisting}
 
 
-  Thiết lập tối ưu, phương pháp Hyperband, Bayesian Optimization
+Thiết lập tối ưu, phương pháp Hyperband, Bayesian Optimization
 Để tìm ra cấu hình mạng C-LSTM đạt hiệu suất cao nhất, hai thuật toán tìm kiếm siêu tham số là Bayesian Optimization và Hyperband đã được tiến hành thực nghiệm và so sánh. Cả hai thuật toán đều được thiết lập số vòng huấn luyện tối đa là 200 epochs và kích thước batch là 2048 kết hợp với cơ chế dừng sớm (Early Stopping)
 Bayesian Optimization: Khám phá không gian tham số dựa trên mô hình xác suất với tối đa 20 lượt thử (trials). Quá trình này sử dụng cơ chế dừng sớm khá khắt khe (patience=3) dựa trên val\_accuracy, nhằm nhanh chóng loại bỏ các cấu hình không cho thấy sự cải thiện tức thời. Thuật toán được thiết lập như sau:
 
@@ -316,22 +316,401 @@ Mô hình lượng tử hóa (Quantization-Aware Training - QAT) dựa trên ki�
     ),
     Activation('softmax')
 \end{lstlisting}
+\newpage
 
-  Chỉ số đánh giá
+Để so sánh mức độ hiệu quả của mô hình C-LSTM gốc và mô hình C-LSTM đã được huấn luyện với QAT, hình dưới đây trình bày các đường cong Loss và Accuracy trong quá trình huấn luyện của cả hai mô hình. Đường cong này cho phép chúng ta trực quan hóa sự hội tụ của mô hình, cũng như đánh giá tác động của quá trình lượng tử hóa đối với hiệu suất học tập. Với hình \ref{ori_C_LSTM_training_loss}, chúng ta có thể thấy rằng mô hình C-LSTM gốc đạt được độ chính xác cao hơn và hội tụ nhanh hơn so với mô hình C-LSTM đã được huấn luyện với QAT, như được minh họa trong hình tiếp theo. Sự khác biệt này có thể được giải thích bởi việc lượng tử hóa đã làm giảm độ chính xác của trọng số và trạng thái, dẫn đến một số mất mát thông tin trong quá trình huấn luyện. Tuy nhiên, điều quan trọng là đánh giá xem sự giảm hiệu suất này có đáng kể hay không khi so sánh với lợi ích về kích thước mô hình và khả năng triển khai trên thiết bị nhúng hay không. 
 \begin{figure}[h!]
     \centering{\includegraphics[width=1\textwidth]{../img/ori_C_LSTM_training_loss.png}}
     \vspace*{1mm}
     \caption{Loss and Accuracy curves during training for full-precision C-LSTM model}
+    \label{ori_C_LSTM_training_loss}
 \end{figure}
-
-  Chỉ số đánh giá
 \begin{figure}[h!]
     \centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss.png}}
     \vspace*{1mm}
     \caption{Loss and Accuracy curves during training for quantization-aware trained C-LSTM model}
+    \label{qat_C_LSTM_training_loss}
 \end{figure}
 
-    So sánh tất cả mô hình C-LSM bằng accuracy, precision/recall/F1-score, tài nguyên, RAM và inference latency
+Để có cái nhìn tổng quan về hiệu suất của mô hình C-LSTM gốc và mô hình C-LSTM đã được huấn luyện với QAT, bảng dưới đây tổng hợp các chỉ số chính bao gồm độ chính xác (Accuracy), kích thước mô hình sau lượng tử hóa, và khả năng triển khai trên thiết bị nhúng. Bảng này cho phép chúng ta so sánh trực tiếp giữa hai mô hình và đánh giá xem liệu sự giảm hiệu suất do lượng tử hóa có đáng kể hay không khi cân nhắc đến lợi ích về kích thước và khả năng triển khai.
+
+Đoạn code dưới dây sẽ đánh giá mô hình trên tập Test và in ra kết quả so sánh giữa mô hình gốc (Base) và mô hình đã được huấn luyện với QAT (QAT). Kết quả sẽ bao gồm độ chính xác của cả hai mô hình, kích thước file sau khi lượng tử hóa, và sự thay đổi về dung lượng cũng như độ chính xác.
+\begin{lstlisting}[style=mypython, title={Evaluate and compare models}]
+import tempfile
+import os
+import numpy as np
+import tensorflow as tf
+
+from tensorflow.keras.layers import Conv2D, MaxPooling2D, Reshape, LSTM, Dense, Input
+from tensorflow.keras.models import Sequential
+n_timesteps, n_features, n_outputs = trainX.shape[1], trainX.shape[2], trainy.shape[1]
+def build_export_model(n_timesteps, n_features, n_outputs):
+    return Sequential([
+        Input(shape=(n_timesteps, n_features, 1)),
+
+        # CNN
+        Conv2D(16, (5,1), activation='relu', padding='same'),
+        MaxPooling2D(pool_size=(2,1)),
+        Conv2D(16, (1,9), activation='relu', padding='valid'),
+
+        Reshape((n_timesteps // 2, 16)),
+
+        # LSTM
+        LSTM(96, return_sequences=False, unroll=True),
+
+        Dense(96, activation='relu'),
+        Dense(n_outputs, activation='softmax')
+    ])
+def compare_models(base_model, qat_model, testX, testy):
+    print("\n" + "="*50)
+    print("Bat dau so sanh truoc va sau luong tu hoa ...")
+    print("="*50)
+    print("[1/3] Dang danh gia do chinh xac tren tap Test...")
+    _, base_acc = base_model.evaluate(testX, testy, verbose=0)
+    _, qat_acc = qat_model.evaluate(testX, testy, verbose=0)
+    print("base_acc: %.3f%%" % (base_acc * 100.0))
+    print("qat_acc (Keras mo phong 16-bit): %.3f%%" % (qat_acc * 100.0))
+    print("[2/3] Dang chuyen doi Base Model sang TFLite (Float32)...")
+    converter_base = tf.lite.TFLiteConverter.from_keras_model(base_model)
+    tflite_base_model = converter_base.convert()
+    
+    with open("model_base_96.tflite", "wb") as f:
+        f.write(tflite_base_model)
+
+    print("[3/3] Dang chuyen doi QAT Model sang TFLite (Chuan Full Int16)...")
+    export_model = build_export_model(n_timesteps, n_features, n_outputs)
+    export_model(testX[:1])
+    export_model.set_weights(qat_model.get_weights())
+    converter_qat = tf.lite.TFLiteConverter.from_keras_model(export_model)
+    converter_qat.optimizations = [tf.lite.Optimize.DEFAULT] 
+    def representative_data_gen():
+        for i in range(100):
+            sample = testX[i:i+1]
+            yield [sample.astype(np.float32)]
+            
+    converter_qat.representative_dataset = representative_data_gen
+    converter_qat.target_spec.supported_ops = [
+        tf.lite.OpsSet.EXPERIMENTAL_TFLITE_BUILTINS_ACTIVATIONS_INT16_WEIGHTS_INT8,
+        # tf.lite.OpsSet.TFLITE_BUILTINS
+    ]
+    converter_qat.inference_input_type = tf.float32
+    converter_qat.inference_output_type = tf.float32 
+    
+    tflite_qat_model = converter_qat.convert()
+    
+    with open("model_qat_96.tflite", "wb") as f:
+        f.write(tflite_qat_model)
+    base_size_kb = os.path.getsize("model_base_96.tflite") / 1024.0
+    qat_size_kb = os.path.getsize("model_qat_96.tflite") / 1024.0
+    compression_ratio = base_size_kb / qat_size_kb
+    print("\n" + "-"*55)
+    print(f"{'Tieu chi':<22} | {'Base (Float32)':<15} | {'QAT (Int16)'}")
+    print("-" * 55)
+    print(f"{'Do chinh xac (Acc)':<22} | {base_acc*100:>12.2f} % | {qat_acc*100:>12.2f} %")
+    print(f"{'Kich thuoc file':<22} | {base_size_kb:>12.2f} KB | {qat_size_kb:>12.2f} KB")
+    print("-" * 55)
+    print(f"Dung luong da thay doi: ~{compression_ratio:.1f} lan")
+    
+    acc_diff = (qat_acc - base_acc) * 100
+    if acc_diff > 0:
+        print(f"Do chinh xac TANG nhe: +{acc_diff:.2f}%")
+    else:
+        print(f"Do chinh xac GIAM: {acc_diff:.2f}%")
+    print("="*55 + "\n")
+
+compare_models(base_model, qat_model, testX[..., np.newaxis], testy)
+\end{lstlisting}
+
+\begin{lstlisting}[style=mypython, caption={Model comparison result}, label=model_comparison_result]
+==================================================
+ Bat dau so sanh truoc va sau luong tu hoa ...
+==================================================
+[1/3] Dang danh gia do chinh xac tren tap Test...
+base_acc: 93.688%
+qat_acc (Keras mo phong 16-bit): 91.415%
+[2/3] Dang chuyen doi Base Model sang TFLite (Float32)...
+[3/3] Dang chuyen doi QAT Model sang TFLite (Int16)...
+
+-------------------------------------------------------
+Tieu chi               | Base (Float32)  | QAT (Int16)
+-------------------------------------------------------
+Do chinh xac (Acc)     |        93.69 % |        91.41 %
+Kich thuoc file        |       404.20 KB |       293.09 KB
+-------------------------------------------------------
+Dung luong da thay doi: ~1.4 lan
+Do chinh xac GIAM: -2.27%
+=======================================================
+\end{lstlisting}
+
+
+Từ kết quả hiệu suất \ref{model_comparison_result} có thể thấy  Về dung lượng mô hình: Tiến trình lượng tử hóa đã tối ưu kích thước file từ 404.20 KB (Base Float32) xuống còn 293.09 KB (QAT Full Int16). Mô hình đạt tỷ lệ nén ~1.4 lần. Mặc dù mức giảm dung lượng này không quá lớn so với các phương pháp lượng tử hóa 8-bit hoặc 4-bit thông thường, nhưng đây là mức tối ưu hợp lý đối với cấu hình lai (hybrid) sử dụng Activations và States ở độ phân giải cao 16-bit nhằm bảo toàn luồng tín hiệu chuỗi thời gian.
+
+Về độ chính xác (Accuracy): Mô hình QAT Full Int16 ghi nhận mức sụt giảm độ chính xác là 2.27\% (từ 93.69\% xuống 91.41\%). Trong bối cảnh các trọng số (weights) của mạng tích chập và các cổng nhớ LSTM bị ép chặt từ Float32 xuống dạng số nguyên, việc giữ vững độ chính xác trên ngưỡng 91\% chứng minh rằng quá trình huấn luyện nhận thức lượng tử hóa (QAT) đã hoạt động hiệu quả, giúp các trọng số tự điều chỉnh để bù đắp sai số làm tròn (quantization noise).
+
+Để có cái nhìn tổng quát hơn khi triển khai mô hình trên vi điều khiển ESP32-S3, luồng phía dưới đây sẽ trình bày quá trình đánh giá hiệu suất suy luận (inference) của mô hình đã được lượng tử hóa trên phần cứng thực tế. Quá trình này bao gồm việc chuyển đổi mô hình sang định dạng TFLite phù hợp với ESP32-S3, triển khai trên thiết bị, và đo lường các chỉ số về thời gian suy luận. Kết quả thu được sẽ giúp đánh giá xem liệu sự giảm độ chính xác do lượng tử hóa có được bù đắp bởi lợi ích về tốc độ và khả năng triển khai hay không.
+
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/install_pipeline.png}}
+    \vspace*{1mm}
+    \caption{Pipeline for model evaluation on ESP32-S3}
+    \label{install_pipeline}
+\end{figure}
+
+Cụ thể, quá trình triền khai trai thông qua các bước sau được minh họa trong hình \ref{install_pipeline}:
+Chuyển đổi định dạng (Convert to TFLite)
+Mô hình sau khi huấn luyện QAT thành công (ở dạng Keras model) được đưa qua bộ chuyển đổi TFLiteConverter. Quá trình này tối ưu hóa đồ thị tính toán, lược bỏ các nút thừa không cần thiết trong môi trường nhúng và đóng gói toàn bộ cấu trúc cùng trọng số thành một file duy nhất có định dạng đuôi .tflite.
+File model\_data.tflite được nhúng trực tiếp vào bộ nhớ spiffs của ESP32-S3 và tập dữ liệu kiểm thử test\_dataset sẽ được chuyển đổi sang định dạng mảng byte của ngôn ngữ C, và nạp vào bộ nhớ flash. Trên môi trường ESPIDF, đoạn mã nguồn được thực hiện như sau: 
+Nạp mô hình \ref{code:embed_model}, Đoạn mã này thực hiện việc đọc file mô hình từ hệ thống tệp SPIFFS:
+\begin{lstlisting}[style=mypython, title={Embed model and test dataset}]
+    \label{code:embed_model}
+namespace {
+static const char *s_model_path = "/spiffs/model_qat.tflite";
+static bool load_model_from_spiffs()
+{
+    if (s_model_data != nullptr && s_model_size > 0) {
+        return true;
+    }
+
+    HalSpiffsMountConfig cfg = {
+        .base_path = "/spiffs",
+        .partition_label = "storage",
+        .max_files = 3,
+        .format_if_mount_failed = false,
+    };
+
+    if (!hal_spiffs_mount(&cfg)) {
+        return false;
+    }
+
+    if (!hal_spiffs_read_file(s_model_path, s_cfg.prefer_psram, &s_model_data, &s_model_size)) {
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Model loaded from SPIFFS: %u bytes", (unsigned)s_model_size);
+    return true;
+}
+
+
+static bool allocate_tensor_arena(size_t arena_size, bool prefer_psram)
+{
+    if (s_tensor_arena != nullptr) {
+        return true;
+    }
+
+    uint32_t caps = MALLOC_CAP_8BIT;
+    if (prefer_psram && esp_psram_is_initialized()) {
+        caps |= MALLOC_CAP_SPIRAM;
+        ESP_LOGI(TAG,
+                 "Available PSRAM before allocation: %u bytes",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    } else {
+        caps |= MALLOC_CAP_INTERNAL;
+    }
+
+    s_tensor_arena = static_cast<uint8_t *>(heap_caps_calloc(1, arena_size, caps));
+    if (s_tensor_arena == nullptr && (caps & MALLOC_CAP_SPIRAM)) {
+        ESP_LOGW(TAG, "PSRAM allocation failed, fallback to internal RAM");
+        s_tensor_arena = static_cast<uint8_t *>(heap_caps_calloc(1, arena_size, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+    }
+
+    if (s_tensor_arena == nullptr) {
+        ESP_LOGE(TAG, "Tensor arena allocation failed (%u bytes)", (unsigned)arena_size);
+        return false;
+    }
+
+    s_tensor_arena_size = arena_size;
+    return true;
+}
+
+static bool bind_default_model()
+{
+    if (s_tensor_arena == nullptr) {
+        return false;
+    }
+
+    const tflite::Model *candidate_model = nullptr;
+    if (load_model_from_spiffs()) {
+        candidate_model = tflite::GetModel(s_model_data);
+        if (candidate_model == nullptr) {
+            ESP_LOGE(TAG, "SPIFFS model parse failed");
+        }
+    }
+
+    if (candidate_model == nullptr) {
+        return false;
+    }
+
+    if (candidate_model->version() != TFLITE_SCHEMA_VERSION) {
+        ESP_LOGE(TAG,
+                 "Model schema mismatch: got=%" PRIu32 " expected=%" PRIu32,
+                 static_cast<uint32_t>(candidate_model->version()),
+                 static_cast<uint32_t>(TFLITE_SCHEMA_VERSION));
+        return false;
+    }
+
+    static tflite::MicroInterpreter static_interpreter(
+        candidate_model,
+        s_resolver,
+        s_tensor_arena,
+        s_tensor_arena_size);
+
+    s_interpreter = &static_interpreter;
+    if (s_interpreter->AllocateTensors() != kTfLiteOk) {
+        ESP_LOGE(TAG, "AllocateTensors failed");
+        return false;
+    }
+
+    s_model = candidate_model;
+    s_input = s_interpreter->input(0);
+    s_output = s_interpreter->output(0);
+    s_model_bound = true;
+    s_tensors_allocated = true;
+    ESP_LOGI(TAG, "AI model bound successfully");
+    return true;
+}
+\end{lstlisting}
+
+
+Chuyển tập dữ liệu dataset sang dạng mảng byte C:
+\begin{lstlisting}[style=mypython, title={Convert test dataset to C array}]
+from pathlib import Path
+import numpy as np
+
+
+def normalize_testX(testX):
+    testX = np.asarray(testX, dtype=float)
+
+    if testX.ndim == 4:
+        if testX.shape[-1] == 1:
+            testX = np.squeeze(testX, axis=-1)
+        elif testX.shape[1] == 1:
+            testX = np.squeeze(testX, axis=1)
+        else:
+            raise ValueError("testX has 4 dims but no singleton channel to squeeze")
+
+    if testX.ndim == 2:
+        if "n_timesteps" in globals() and "n_features" in globals():
+            expected = n_timesteps * n_features
+            if testX.shape[1] == expected:
+                testX = testX.reshape((-1, n_timesteps, n_features))
+            else:
+                raise ValueError("testX is 2D but width does not match n_timesteps * n_features")
+        else:
+            raise ValueError("testX is 2D; n_timesteps and n_features are required to reshape")
+
+    if testX.ndim != 3:
+        raise ValueError("testX must have shape (samples, timesteps, features)")
+
+    return testX
+
+
+def write_dummy_data_h(testX, testy, out_path):
+    testX = normalize_testX(testX)
+    testy = np.asarray(testy)
+
+    num_samples, n_timesteps, n_features = testX.shape
+
+    if testy.ndim == 2:
+        labels = np.argmax(testy, axis=1)
+        num_classes = testy.shape[1]
+    else:
+        labels = testy.astype(int).reshape(-1)
+        num_classes = int(labels.max()) + 1 if labels.size else 0
+
+    if labels.shape[0] != num_samples:
+        raise ValueError("testy length does not match testX samples")
+
+    input_len = n_timesteps * n_features
+
+    def format_row(row):
+        return ", ".join(f"{float(v):.6f}" for v in row)
+
+    lines = []
+    lines.append("#ifndef TEST_DATA_H_")
+    lines.append("#define TEST_DATA_H_")
+    lines.append("")
+    lines.append(f"#define TEST_SAMPLES {num_samples}")
+    lines.append(f"#define INPUT_LEN {input_len}")
+    lines.append(f"#define NUM_CLASSES {num_classes}")
+    lines.append("")
+    lines.append(f"const float test_samples[TEST_SAMPLES][{n_timesteps}][{n_features}] = {{")
+
+    for i in range(num_samples):
+        lines.append("  {")
+        for t in range(n_timesteps):
+            lines.append(f"    {{ {format_row(testX[i, t])} }},")
+        lines.append("  },")
+
+    lines.append("};")
+    lines.append("")
+    lines.append("const int test_labels[TEST_SAMPLES] = {")
+    for i in range(num_samples):
+        lines.append(f"  {int(labels[i])},")
+    lines.append("};")
+    lines.append("")
+    lines.append("#endif // TEST_DATA_H_")
+
+    out_path = Path(out_path)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    return num_samples, n_timesteps, n_features, num_classes
+
+
+if "testX" not in globals() or "testy" not in globals():
+    raise RuntimeError("testX/testy not found. Run the data loading/split cells first.")
+
+output_paths = [
+    Path("dummy_data.h"),
+]
+
+for out_path in output_paths:
+    ns, nt, nf, nc = write_dummy_data_h(testX, testy, out_path)
+    print(f"Wrote {out_path} with {ns} samples, {nt}x{nf} features, {nc} classes")
+\end{lstlisting}
+
+4. Khởi tạo trình thông dịch nhúng (TFLite Micro Interpreter)
+Trên bo mạch nhúng, thư viện tối ưu hóa TensorFlow Lite cho Vi điều khiển (TFLite Micro) được kích hoạt. Trình biên dịch sẽ thực hiện đọc mảng byte dữ liệu từ bộ nhớ Flash, cấp phát vùng nhớ tĩnh tensor arena chuyên dụng cho các lớp (layers) tính toán, và tiến hành khởi tạo bộ thông dịch (Interpreter) để chuẩn bị cho các tác vụ suy luận.
+
+\begin{lstlisting}[style=mypython, title={Initialize TFLite Micro Interpreter}]
+using ResolverType = tflite::MicroMutableOpResolver<25>;
+static void init_resolver_if_needed()
+{
+    if (s_resolver_initialized) {
+        return;
+    }
+    s_resolver.AddAdd();
+    s_resolver.AddConv2D();
+    s_resolver.AddMaxPool2D();
+    s_resolver.AddReshape();
+    s_resolver.AddDequantize();
+    s_resolver.AddFill();
+    s_resolver.AddFullyConnected();
+    s_resolver.AddLogistic();
+    s_resolver.AddMul();
+    s_resolver.AddPack();
+    s_resolver.AddQuantize();
+    s_resolver.AddShape();
+    s_resolver.AddSoftmax();
+    s_resolver.AddSplit();
+    s_resolver.AddStridedSlice();
+    s_resolver.AddTanh();
+    s_resolver.AddTranspose();
+    s_resolver.AddUnpack();
+    s_resolver.AddRound();
+    s_resolver.AddSub();
+    s_resolver.AddMinimum();
+    s_resolver.AddMaximum();
+    s_resolver.AddSelectV2();
+    s_resolver.AddLessEqual();
+    s_resolver.AddRelu();
+
+    s_resolver_initialized = true;
+}
+
+\end{lstlisting}
+5. Thực thi và Trích xuất kết quả (Inference \& Output)
+Dữ liệu kiểm thử từ cảm biến (test\_dataset.bin) được load trực tiếp vào tensor đầu vào (Input Tensor). Bộ thông dịch thực hiện lệnh invoke() chạy suy luận ngầm hoàn toàn bằng các tập lệnh toán học số nguyên (Int) tối ưu của phần cứng chip. Kết quả dự đoán cuối cùng sau đó được xuất ra màn hình điều khiển (hoặc gửi qua giao tiếp máy tính) để đánh giá các chỉ số hiệu suất thực tế của hệ thống.
 
 
 \end{document}
