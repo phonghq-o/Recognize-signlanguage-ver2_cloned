@@ -222,7 +222,8 @@ Kết quả cho thấy Hyperband vượt trội hơn so với Bayesian Optimizat
 \centering
 \setlength{\tabcolsep}{3pt}
 \caption{Compare HPO }
-\begin{tabular}{|c|c|c|c|c|c|}
+\makebox[\textwidth][c]{%
+\begin{tabular}{|>{\centering\arraybackslash}p{2.8cm}|>{\centering\arraybackslash}p{2.8cm}|>{\centering\arraybackslash}p{2.2cm}|>{\centering\arraybackslash}p{2.2cm}|>{\centering\arraybackslash}p{2.1cm}|>{\centering\arraybackslash}p{2.5cm}|}
 \hline
 \multicolumn{1}{|l|}{\textit{\textbf{HPO \textbackslash Result}}} &
   \textbf{\begin{tabular}[c]{@{}c@{}}LSTM\\  Unit\end{tabular}} &
@@ -236,7 +237,8 @@ Kết quả cho thấy Hyperband vượt trội hơn so với Bayesian Optimizat
 \textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 1\end{tabular}} & 64  & 0.1-0.1 & \begin{tabular}[c]{@{}c@{}}0.0095511\\ 53000449404\end{tabular}  & Adam    & 92.603 \\ \hline
 \textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 2\end{tabular}} & 96  & 0.3-0.2 & \begin{tabular}[c]{@{}c@{}}0.0045454\\ 16702014981\end{tabular}  & Adam    & 93.281 \\ \hline
 \textbf{\begin{tabular}[c]{@{}c@{}}Hyperband\\  set 3\end{tabular}} & 96  & 0.1-0.1 & \begin{tabular}[c]{@{}c@{}}0.0046276\\ 02634393576\end{tabular}  & Rmsprop & 91.890 \\ \hline
-\end{tabular}
+\end{tabular}%
+}
 \label{HPO_result}
 \end{table}
 
@@ -710,7 +712,112 @@ static void init_resolver_if_needed()
 
 \end{lstlisting}
 5. Thực thi và Trích xuất kết quả (Inference \& Output)
-Dữ liệu kiểm thử từ cảm biến (test\_dataset.bin) được load trực tiếp vào tensor đầu vào (Input Tensor). Bộ thông dịch thực hiện lệnh invoke() chạy suy luận ngầm hoàn toàn bằng các tập lệnh toán học số nguyên (Int) tối ưu của phần cứng chip. Kết quả dự đoán cuối cùng sau đó được xuất ra màn hình điều khiển (hoặc gửi qua giao tiếp máy tính) để đánh giá các chỉ số hiệu suất thực tế của hệ thống.
+Dữ liệu kiểm thử từ tập (dummy\_dataset.h) được load trực tiếp vào tensor đầu vào (Input Tensor). Bộ thông dịch thực hiện lệnh invoke() chạy suy luận ngầm hoàn toàn bằng các tập lệnh toán học số nguyên (Int) tối ưu của phần cứng chip. Kết quả dự đoán cuối cùng sau đó được xuất ra màn hình điều khiển  để đánh giá các chỉ số hiệu suất thực tế của hệ thống.
+
+\begin{lstlisting}[style=mypython, title={Run inference and extract results}]
+static bool run_inference_once()
+{
+    if (!s_tensors_allocated || s_input == nullptr || s_output == nullptr || s_interpreter == nullptr) {
+        return false;
+    }
+
+    if (s_input->type != kTfLiteFloat32) {
+        ESP_LOGE(TAG, "Dummy input expects FLOAT32 tensor");
+        return false;
+    }
+    if (s_input->dims == nullptr || s_input->dims->size != 4) {
+        ESP_LOGE(TAG, "Dummy input expects 4D tensor, got dims=%d",
+                 s_input->dims ? s_input->dims->size : -1);
+        return false;
+    }
+
+    const int batch = s_input->dims->data[0];
+    const int height = s_input->dims->data[1];
+    const int width = s_input->dims->data[2];
+    const int channels = s_input->dims->data[3];
+    const size_t required = (size_t)height * (size_t)width * (size_t)channels;
+    if ((s_input->bytes / sizeof(float)) < required) {
+        ESP_LOGE(TAG,
+                 "Input tensor too small: have=%u need=%u",
+                 (unsigned)s_input->bytes,
+                 (unsigned)(required * sizeof(float)));
+        return false;
+    }
+    ESP_LOGD(TAG, "Input shape : got [%d,%d,%d,%d]",batch, height, width, channels);
+
+
+    const int sample_index = s_inference_count % TEST_SAMPLES;
+    const float *sample = &test_samples[sample_index][0][0];
+    size_t out_index = 0;
+    for (int h = 0; h < height; ++h) {
+        for (int w = 0; w < width; ++w) {
+            for (int c = 0; c < channels; ++c) {
+                float value = 0.0f;
+                if (h < 50 && w < 11 && c == 0) {
+                    value = sample[h * 11 + w];
+                }
+                s_input->data.f[out_index++] = value;
+            }
+        }
+    }
+       int64_t start_time = esp_timer_get_time();
+    TfLiteStatus invoke_status = s_interpreter->Invoke();
+    int64_t end_time = esp_timer_get_time();
+
+    if (invoke_status != kTfLiteOk) {
+        ESP_LOGE(TAG, "Invoke failed");
+        return false;
+    }
+
+    int64_t infer_us = end_time - start_time;
+    float *y_pred = s_output->data.f;
+    int num_classes = (int)(s_output->bytes / sizeof(float));
+    int predicted_label = 0;
+    float max_val = 0.0f;
+    if (num_classes > 0) {
+        max_val = y_pred[0];
+        for (int i = 1; i < num_classes; ++i) {
+            if (y_pred[i] > max_val) {
+                max_val = y_pred[i];
+                predicted_label = i;
+            }
+        }
+    }
+     if (s_inference_count % 1 == 0 || s_cfg.log_each_sample) {
+        ESP_LOGI(TAG,
+                 "run=%d predicted=%d expected=%d acc=%.4f infer=%" PRId64 "us",
+                 s_inference_count,
+                 predicted_label,
+                 expected_label,
+                 accuracy,
+                 infer_us);
+    }
+\end{lstlisting}
+
+kết quả thu được trên tập dummy\_dataset.h cho thấy thời gian suy luận trung bình trên ESP32-S3 là khoảng 1150ms, với độ chính xác đạt được là 93.48\%, tương đương với kết quả thu được trong môi trường huấn luyện Keras, tuy nhiên trong mô hình Bayes cũng đã tìm ra được kiến trúc mô hình với số lượng lớp LSTM thấp hơn và lượng tham số thấp hơn, nghiên cứu cũng đã triển khai và đánh giá mô hình này, kết quả thu được có sự đánh đổi về độ chính xác, cụ thể độ chính xác là 92.03\% và thời gian suy luận là 850ms.
+
+Cuối cùng, với phương pháp HPO kết hợp với QAT trên mô hình C-LSTM, nghiên cứu đã thành công trong việc tối ưu hóa hiệu suất dự đoán và giảm kích thước mô hình. Phương pháp này cũng đã tìm ra được một kiến trúc mô hình tối ưu, đưa ra các mô hình phù hợp hơn với các yêu cầu về mặt ứng dụng. Cụ thể những ứng dụng cần thời gian suy luận nhanh hơn có thể lựa chọn mô hình Bayes với số lượng lớp LSTM thấp hơn, trong khi những ứng dụng cần độ chính xác cao hơn có thể lựa chọn mô hình Hyperband với số lượng lớp LSTM cao hơn.
+\begin{table}[htbp]
+\centering
+\setlength{\tabcolsep}{3pt}
+\caption{Kết quả so sánh mô hình}
+\makebox[\textwidth][c]{%
+\begin{tabular}{|>{\centering\arraybackslash}p{2.8cm}|>{\centering\arraybackslash}p{2.8cm}|>{\centering\arraybackslash}p{2.2cm}|>{\centering\arraybackslash}p{2.2cm}|>{\centering\arraybackslash}p{2.1cm}|>{\centering\arraybackslash}p{2.5cm}|}
+\hline
+\multicolumn{1}{|l|}{\textit{\textbf{\begin{tabular}[l]{@{}l@{}}Kiến trúc \\ mô hình\end{tabular}}}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Phương pháp \\ tìm kiếm\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Số lượng \\ tham số\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Kích thước \\ mô hình\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Độ chính \\ xác\end{tabular}} &
+  \textbf{\begin{tabular}[c]{@{}c@{}}Thời gian \\ suy luận\end{tabular}} \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}CNN16-\\ LSTM96\end{tabular}} & Hyperband & 27,702 & 268,9KB & 92.03\% & 860 ms \\ \hline
+\textbf{\begin{tabular}[c]{@{}c@{}}CNN16-\\ LSTM64\end{tabular}} & Bayesian  & 55,702 & 293,1KB & 93.48\% & 1,150 ms \\ \hline
+\end{tabular}%
+}
+\label{model_result}
+\end{table}
+
+
 
 
 \end{document}
