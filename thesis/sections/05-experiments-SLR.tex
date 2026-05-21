@@ -1,0 +1,227 @@
+\documentclass[./thesis.tex]{subfiles}
+\begin{document}
+
+\chapter{Ứng dụng phương pháp vào bài toán nhận diện ngôn ngữ ký hiệu bằng găng tay gắn cảm biến flex và IMU}
+\section{Kiến trúc hệ thống}
+Phần này sẽ trình bày về kiến trúc hệ thống nhận diện ngôn ngữ ký hiệu bằng găng tay gắn cảm biến flex và IMU, bao gồm các thành phần chính như thiết kế mô hình, thiết kế phần cứng, thu thập dữ liệu, huấn luyện mô hình, và kết quả đánh giá.
+Quá trình sẽ trải qua hai giai đoạn chính:
+-Giai đoạn 1: Thu thập dữ liệu và huấn luyện mô hình AI
+\newpage
+\begin{figure}[h!]
+\centering{\includegraphics[width=0.4\textwidth]{../img/wearable-datacollector.png}}
+    \vspace*{1mm}
+    \caption{Quy trình thu thập dữ liệu và huấn luyện mô hình AI cho hệ thống nhận diện ngôn ngữ ký hiệu bằng găng tay gắn cảm biến flex và IMU.}
+\end{figure}
+
+
+% graph TD
+%     %% Định dạng style cho các khối (để giống ảnh nhất có thể)
+%     classDef grayBox fill:#e5e5e5,stroke:#d5d5d5,stroke-width:1px,color:#333;
+%     classDef plainBox fill:#fff,stroke:#333,stroke-width:1.5px,color:#000;
+
+%     %% =========================
+%     %% BƯỚC 1
+%     %% =========================
+%     subgraph STEP1 ["Bước 1: Thu thập Dữ liệu ESP32S3 amoled và"]
+%         direction TB
+%         N1["<b>Thiết bị Đeo tay (Wearable)</b><br/>+ Cảm biến IMU: Gia tốc kế,<br/>Con quay hồi chuyển<br/>+ Cảm biến Flex: Đo độ gập<br/>ngón tay"]:::plainBox
+%         N2["<b>Cử động Ngôn ngữ Ký hiệu<br/>(Sign Language Gestures)</b><br/>Người dùng thực hiện các ký hiệu"]:::plainBox
+        
+%         %% Tạo khoảng xếp dọc bên trong Bước 1 mà không có mũi tên
+%         N1 ~~~ N2
+%     end
+
+%     SD["Sensor Data (Cấp độ dữ liệu<br/>đã qua xử lý bằng kalman<br/>filter, liên tục với tần số<br/>30Hz)"]:::grayBox
+
+%     N2 --> SD
+
+%     %% =========================
+%     %% BƯỚC 2
+%     %% =========================
+%     subgraph STEP2 ["Bước 2: Truyền dữ liệu thông qua giao thức BLE"]
+%         direction TB
+%         BLE["Data_Collector APP<br/>PC"]:::plainBox
+%     end
+
+%     SD --> BLE
+
+%     %% DC["Data_Collector APP"]:::plainBox
+
+   
+
+%     LABEL["Dữ liệu được thu thập theo từng động tác cụ thể<br/>"]:::grayBox
+%     BLE --> LABEL
+%     %% DC --> 
+
+%     %% =========================
+%     %% BƯỚC 3
+%     %% =========================
+%     subgraph STEP3 ["Bước 3: Tổng hợp và Tiền xử lý dữ liệu"]
+%         direction TB
+%         PRE["Tiền xử lý, gán nhãn và xuất dataset"]:::plainBox
+%     end
+
+%     LABEL --> PRE
+
+%     FEAT["Dữ liệu sẵn sàng cho AI<br/>(Features)"]:::grayBox
+
+%     PRE --> FEAT
+
+%     %% =========================
+%     %% BƯỚC 4
+%     %% =========================
+%     classDef grayBox fill:#e5e5e5,stroke:#d5d5d5,stroke-width:1px,color:#333;
+%     classDef plainBox fill:#fff,stroke:#333,stroke-width:1.5px,color:#000;
+
+%     %% Giả định FEAT đi từ Bước 3 (nếu bạn chạy full code, hãy giữ nguyên phần Bước 1,2,3 ở trên)
+%     FEAT["Dữ liệu sẵn sàng cho AI<br/>(Features)"]:::grayBox
+
+%     %% =========================
+%     %% BƯỚC 4
+%     %% =========================
+%     subgraph STEP4 ["Bước 4: Huấn luyện Mô hình AI (Machine)"]
+%         direction TB
+        
+%         %% Luồng 1: AI
+%         TRAIN["<b>Máy tính / Cloud</b><br/>+ Huấn luyện mô hình bằng<br/>kiến trúc C-LSTM và phương<br/>pháp HPO và QAT"]:::plainBox
+%         TM["Mô hình đã được huấn luyện<br/>(Trained Model)"]:::grayBox
+%         MODEL["Mô hình QAT C-LSTM"]:::plainBox
+
+%         TRAIN --> TM
+%         TM --> MODEL
+        
+%         %% Luồng 2: Xử lý Âm thanh (Song song)
+%         READ_LABEL["<b>Đọc tên Label</b><br/>(Trích xuất từ danh sách nhãn)"]:::plainBox
+%         TTS["Chuyển đổi văn bản thành âm thanh<br/>(Text-to-Speech)"]:::grayBox
+%         AUDIO["<b>Tệp âm thanh</b>"]:::plainBox
+        
+%         READ_LABEL --> TTS
+%         TTS --> AUDIO
+%     end
+    
+%     %% Nối từ Bước 3 chia làm 2 nhánh vào Bước 4
+%     FEAT --> TRAIN
+%     FEAT --> READ_LABEL
+
+%     %% =========================
+%     %% BƯỚC 5
+%     %% =========================
+%     subgraph STEP5 ["Bước 5: Xuất Mô Hình và Tệp âm thanh đính kèm"]
+%         direction TB
+        
+%         %% Luồng 1: Xử lý xuất Mô hình
+%         CONV["Model Converter"]:::plainBox
+%         FINAL["<b>Mô hình Tối ưu hóa</b>"]:::plainBox
+%         CONV --> FINAL
+
+%         %% Luồng 2: Xử lý xuất Âm thanh (Song song)
+%         FINAL_AUDIO["<b>Tệp âm thanh .pcm</b>"]:::plainBox
+%     end
+
+%     %% Nối từ 2 nhánh của Bước 4 vào 2 nhánh của Bước 5
+%     MODEL -->|Chuyển đổi định dạng| CONV
+%     AUDIO -->|Xuất tệp| FINAL_AUDIO
+%     %% MODEL -->|Chuyển đổi định dạng| CONV
+
+%     %% =========================
+%     %% Cài đặt nền cho các Subgraph
+%     %% =========================
+%     style STEP1 fill:#f8f9fa,stroke:#333,stroke-width:1.5px
+%     style STEP2 fill:#f8f9fa,stroke:#333,stroke-width:1.5px
+%     style STEP3 fill:#f8f9fa,stroke:#333,stroke-width:1.5px
+%     style STEP4 fill:#f8f9fa,stroke:#333,stroke-width:1.5px
+%     style STEP5 fill:#f8f9fa,stroke:#333,stroke-width:1.5px
+
+Kiến trúc hệ thống của đề tài được thiết kế theo một luồng hoàn chỉnh, từ khâu thu thập dữ liệu thô trên thiết bị phần cứng đến quá trình xử lý, huấn luyện mô hình Trí tuệ Nhân tạo (AI) và xuất các tệp tin triển khai. Hệ thống hoạt động dựa trên 5 giai đoạn chính, kết hợp song song giữa việc tối ưu hóa mô hình nhận dạng cử chỉ và tạo ra âm thanh tương ứng.
+
+Bước 1: Thu thập Dữ liệu (Data Collection)
+Giai đoạn đầu tiên tập trung vào việc ghi nhận các cử động ngôn ngữ ký hiệu của người dùng thông qua thiết bị đeo tay thông minh.
+
+Phần cứng thiết bị đeo (Wearable): Sử dụng vi điều khiển trung tâm ESP32S3 tích hợp màn hình AMOLED, kết hợp cùng cụm cảm biến IMU (Bao gồm gia tốc kế và con quay hồi chuyển) và cảm biến Flex (để đo độ gập của các ngón tay).
+
+Thực thi và Lọc tín hiệu: Khi người dùng thực hiện các cử động ngôn ngữ ký hiệu, dữ liệu thô từ các cảm biến sẽ được thu thập. Dữ liệu này ngay lập tức được đi qua bộ lọc Kalman (Kalman Filter) để loại bỏ nhiễu, tạo ra luồng dữ liệu cảm biến (Sensor Data) ổn định và liên tục với tần số lấy mẫu là 30Hz.
+
+Bước 2: Truyền Dữ liệu (Data Transmission)
+Dữ liệu sau khi được lọc nhiễu ở mức phần cứng sẽ được truyền tải đến máy tính để lưu trữ và quản lý.
+
+Giao thức truyền thông: Hệ thống sử dụng giao thức Bluetooth Low Energy (BLE) để truyền dữ liệu không dây, đảm bảo tiết kiệm năng lượng cho thiết bị đeo.
+
+Phần mềm thu thập (Data\_Collector APP): Một ứng dụng trên máy tính đóng vai trò là BLE Central Mode, nhận liên tục dữ liệu từ thiết bị đeo. Dữ liệu lúc này sẽ được phân loại và thu thập theo từng động tác cử chỉ cụ thể.
+
+Bước 3: Tổng hợp và Tiền xử lý Dữ liệu (Data Pre-processing)
+Đây là bước chuẩn bị quan trọng để chuyển đổi dữ liệu thô thành định dạng mà các thuật toán Học máy (Machine Learning) có thể hiểu được.
+
+Tiền xử lý và Gán nhãn: Dữ liệu thu thập từ Bước 2 sẽ được ứng dụng tiến hành làm sạch, chuẩn hóa và gán nhãn (Labeling) tương ứng với ý nghĩa của từng ngôn ngữ ký hiệu.
+
+Trích xuất đặc trưng: Tập dữ liệu sau đó được đóng gói thành các đặc trưng (Features), tạo thành một bộ Dataset hoàn chỉnh và sẵn sàng cho quá trình huấn luyện AI.
+
+Bước 4: Huấn luyện Mô hình AI và Xử lý Âm thanh Song song
+Tại giai đoạn này, luồng hệ thống được chia thành hai nhánh xử lý song song để tạo ra đầu ra là khả năng nhận diện và khả năng phát âm thanh.
+
+Nhánh 1 - Huấn luyện Mô hình AI: Tập đặc trưng dữ liệu được đưa lên máy tính có cấu hình cao hoặc điện toán đám mây (Cloud) để huấn luyện. Hệ thống sử dụng kiến trúc mạng nơ-ron C-LSTM (Convolutional Long Short-Term Memory). Để tối ưu hóa hiệu suất, quá trình huấn luyện áp dụng phương pháp tìm kiếm siêu tham số HPO (Hyperparameter Optimization) và kỹ thuật huấn luyện nhận biết lượng tử hóa QAT (Quantization Aware Training). Kết quả thu được là một mô hình QAT C-LSTM đã được huấn luyện (Trained Model).
+
+Nhánh 2 - Xử lý Âm thanh: Song song với quá trình huấn luyện, hệ thống trích xuất danh sách các tên nhãn (Labels) đã định nghĩa. Thông qua công nghệ Text-to-Speech (Chuyển đổi văn bản thành giọng nói), các nhãn văn bản này được tự động chuyển đổi thành các tệp âm thanh tương ứng với từng cử chỉ.
+
+Bước 5: Xuất Mô hình và Tệp Âm thanh (Export)
+Giai đoạn cuối cùng đóng gói các kết quả từ Bước 4 thành các tệp tin có thể triển khai thực tế ngược lại lên phần cứng vi điều khiển (Edge Devices).
+
+Xuất Mô hình nhận dạng: Mô hình QAT C-LSTM đi qua bộ chuyển đổi định dạng (Model Converter) để thu gọn kích thước và tối ưu hóa tài nguyên tính toán. Kết quả đầu ra là một "Mô hình Tối ưu hóa" chuyên biệt cho hệ thống nhúng.
+
+Xuất Tệp âm thanh: Các tệp âm thanh từ bộ Text-to-Speech được xuất ra dưới định dạng tệp thô .pcm. Đây là định dạng âm thanh tối ưu, phù hợp để lưu trữ trực tiếp trên bộ nhớ của phần cứng ESP32S3, giúp thiết bị đeo có thể phát ra giọng nói theo thời gian thực ngay khi nhận diện thành công ngôn ngữ ký hiệu.
+
+% graph TD
+%     %% 6. Nạp Mô hình về Thiết bị (Model Deployment)
+%     subgraph "Bước 6: Nạp Mô hình ngược về Thiết bị"
+%         ESPIDF(Bộ công cụ ESPIDF, thư viện tflitemicro và mô hình Tối ưu hóa .tflite) -- "Nạp firmware" --> WD2["<b>Thiết bị đeo tay</b><br>+ Vi điều khiển ESP32S3N16R8<br>+ 5 Flex sensors<br>+ IMU (acc và gyro) sensor <br>+ Loa tích hợp I2S"]
+%     end
+%     %% 7. Thực hiện Hành động và Suy luận theo Thời gian thực (Real-time Inference & Action)
+%     subgraph "Bước 7: Suy luận và Chuyển đổi"
+%         WD2 -- "Dữ liệu cảm biến thời gian thực" --> Sensors_Readings[Đọc dữ liệu từ cảm biến IMU, Flex]
+%         Sensors_Readings -- "Suy luận trên thiết bị (Edge Computing)" --> Model_Inference["<b>Bộ suy luận trên Thiết bị (Edge AI)</b><br>Chạy mô hình AI được nạp, nhận dạng cử động"]
+%         Model_Inference -- "Dự đoán cử động (ví dụ: 'Xin chào', 95%)" --> Action_Trigger[Hành động & Chuyển đổi]
+%     end
+
+%     %% 8. Xuất Âm thanh (Audio Output)
+%     subgraph "Bước 8: Chuyển ngôn ngữ ký hiệu thành âm thanh"
+%         Action_Trigger -- "Đọc file âm thanh tương ứng với label được nhận diện" --> Text_to_Speech["<b>Phát âm thanh ra loa tích hợp</b>"]
+%         %% Text_to_Speech -- "Xuất âm thanh" --> WD2["<b>Thiết bị Đeo tay (Wearable)</b><br>+ Loa tích hợp (nếu có)<br><b>HOẶC</b><br>+ Kết nối Bluetooth với điện thoại để phát âm thanh"]
+%     end
+-Giai đoạn 2: Triển khai Mô hình lên ESP32S3
+\newpage
+\begin{figure}[h!]
+\centering{\includegraphics[width=0.4\textwidth]{../img/wearable-datacollector-1.png}}
+    \vspace*{1mm}
+    \caption{Quy trình thu thập dữ liệu và huấn luyện mô hình AI cho hệ thống nhận diện ngôn ngữ ký hiệu bằng găng tay gắn cảm biến flex và IMU.}
+\end{figure}
+
+
+Bước 6: Triển khai Mô hình lên Thiết bị Biên (Model Deployment)
+Sau khi quá trình huấn luyện và tối ưu hóa hoàn tất, hệ thống bước vào giai đoạn triển khai thực tế, đưa trí tuệ nhân tạo (AI) xuống thiết bị phần cứng (Edge AI).
+
+Môi trường phát triển và Thư viện: Quá trình đóng gói phần mềm sử dụng bộ công cụ phát triển chính thức ESP-IDF của Espressif. Để chạy được mô hình AI trên vi điều khiển, hệ thống tích hợp thư viện tflitemicro (TensorFlow Lite for Microcontrollers).
+
+Nạp Firmware lên Phần cứng: Mô hình trí tuệ nhân tạo đã được tối ưu hóa (định dạng .tflite) cùng các tệp âm thanh tương ứng sẽ được biên dịch cùng mã nguồn C/C++ thành một bản firmware hoàn chỉnh. Khối firmware này sau đó được nạp trực tiếp vào thiết bị đeo tay thông minh.
+
+Cấu hình Thiết bị Đeo tay (Wearable): Thiết bị ở giai đoạn thực thi sử dụng vi điều khiển trung tâm ESP32S3N16R8 (với dung lượng Flash và PSRAM lớn, đáp ứng tốt nhu cầu lưu trữ mô hình và xử lý AI). Hệ thống cảm biến bao gồm 5 cảm biến uốn cong (Flex sensors) đo góc gập của 5 ngón tay, và cảm biến quán tính IMU (gia tốc kế và con quay hồi chuyển) đo chuyển động không gian của bàn tay. Thiết bị cũng được tích hợp một module loa giao tiếp qua chuẩn I2S để phục vụ cho việc phát âm thanh.
+
+Bước 7: Suy luận và Nhận dạng Thời gian thực (Real-time Inference)
+Đây là giai đoạn cốt lõi khi hệ thống hoạt động độc lập, không cần kết nối với máy tính hay điện toán đám mây.
+
+Thu thập dữ liệu thời gian thực: Khi người dùng đeo thiết bị và thực hiện các ngôn ngữ ký hiệu, luồng dữ liệu thô liên tục được đọc về từ cụm cảm biến IMU và 5 cảm biến Flex.
+
+Xử lý tính toán biên (Edge Computing): Luồng dữ liệu cảm biến này lập tức được đưa vào "Bộ suy luận trên thiết bị". Vi điều khiển ESP32S3 sẽ cấp phát bộ nhớ và chạy mô hình .tflite đã được nạp để phân tích chuỗi chuyển động.
+
+Kết quả dự đoán (Action Trigger): Mô hình AI sẽ tiến hành phân loại và đưa ra dự đoán về hành động vừa thực hiện kèm theo độ tin cậy (Confidence Score) – ví dụ: hệ thống nhận diện thao tác tay là chữ "Xin chào" với độ tin cậy 95\%. Kết quả này sẽ đóng vai trò là một tín hiệu kích hoạt (Trigger) cho hệ thống đầu ra.
+
+Bước 8: Phản hồi Âm thanh (Audio Output)
+Giai đoạn cuối cùng là đảm nhiệm vai trò chuyển đổi ngôn ngữ ký hiệu thành thông tin mà người bình thường có thể nghe và hiểu được ngay lập tức.
+
+Đọc dữ liệu âm thanh: Dựa trên nhãn (label) đã được mô hình AI nhận diện thành công ở Bước 7, vi điều khiển sẽ truy xuất vào vùng nhớ Flash để tìm và đọc tệp âm thanh tương ứng với động tác đó.
+
+Phát âm thanh qua chuẩn I2S: Dữ liệu âm thanh (thường ở định dạng PCM) sau đó được giải mã và xuất ra module loa tích hợp trên thiết bị thông qua giao thức I2S. Kết quả là, ngay khi người khiếm thính thực hiện xong một cử chỉ, thiết bị đeo tay sẽ lập tức phát ra âm thanh giọng nói tương ứng, hoàn thành toàn bộ chu trình giao tiếp một cách liền mạch.
+\section{Thiết kế mô hình}
+\section{Thiết kế phần cứng}
+\section{Thu thập dữ liệu}
+\section{Huấn luyện mô hình}
+\section{Kết quả và đánh giá}
+\end{document}
