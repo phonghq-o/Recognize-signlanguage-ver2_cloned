@@ -362,6 +362,7 @@ static void uart_request_task(void *pvParameters)
 \end{lstlisting}
 \subsection{Luồng xử lý dữ liệu trên ESP32S6}
 Trên vi điều khiển ESP32S3, luồng xử lý dữ liệu \ref{esp32s3_read_sensor} được thiết kế để đọc dữ liệu từ cảm biến IMU và Flex sensor, sau đó xử lý và hiển thị thông tin lên màn hình AMOLED tích hợp. Luồng xử lý này bao gồm việc khởi tạo các cảm biến, đọc dữ liệu, áp dụng bộ lọc Kalman để loại bỏ nhiễu, tính toán các giá trị như yaw/pitch/roll từ dữ liệu IMU, và cập nhật thông tin lên màn hình cũng như gửi dữ liệu qua Bluetooth Low Energy (BLE) để có thể được sử dụng cho các mục đích khác như huấn luyện mô hình AI hoặc phát âm thanh tương ứng với ngôn ngữ ký hiệu.
+\newpage
 \begin{figure}[h!]
 \centering{\includegraphics[width=1\textwidth]{../img/esp32s3_read_sensor.png}}
     \vspace*{1mm}
@@ -418,6 +419,509 @@ Trên vi điều khiển ESP32S3, luồng xử lý dữ liệu \ref{esp32s3_read
 %     end
 
 
+Trong mã nguồn, dữ liệu cụ thể được xử lý như sau: 
+Đối với thông tin từ cảm biến flexsensor, được đọc từ ESP32C6 và truyền qua UART, sau khi nhận được dữ liệu, hệ thống sẽ áp dụng bộ lọc Kalman để loại bỏ nhiễu và sau đó chuẩn hóa giá trị dựa trên các giá trị min/max đã được xác định trước. Kết quả cuối cùng sẽ được cập nhật lên màn hình AMOLED và sẽ đồng bộ với thông tin từ cảm biến IMU để có thể được sử dụng cho việc truyền dữ liệu qua BLE hoặc suy luận AI: 
+
+\begin{lstlisting}[style=mypython, caption={Xử lý dữ liệu từ cảm biến flexsensor}, label={lst:flexsensor_processing}]
+        static void uart_rx_task(void *arg) {
+    (void)arg;
+
+    const size_t payload_len = 10;
+    const size_t crc_len = 2;
+    uint16_t raw_values[5] = {};
+    uint16_t filtered_values[5] = {};
+    float scaled_values[5] = {};
+    uint8_t payload[payload_len] = {};
+    uint8_t crc_bytes[crc_len] = {};
+    size_t payload_index = 0;
+    size_t crc_index = 0;
+
+    const TickType_t resp_timeout = pdMS_TO_TICKS(5);
+    TickType_t last_rx_tick = 0;
+
+    enum ParseState {
+        WAIT_START_0,
+        WAIT_START_1,
+        READ_PAYLOAD,
+        READ_CRC,
+        WAIT_END_0,
+        WAIT_END_1,
+    };
+
+    ParseState state = WAIT_START_0;
+
+    ESP_LOGI(TAG, "uart_rx_task started");
+    while (true) {
+        uint8_t rx_buf[32] = {};
+        int len = hal_uart_read(s_cfg.uart_port, rx_buf, sizeof(rx_buf), pdMS_TO_TICKS(5));
+        if (len <= 0) {
+            continue;
+        }
+
+        TickType_t now = xTaskGetTickCount();
+        for (int i = 0; i < len; ++i) {
+            uint8_t rx_byte = rx_buf[i];
+
+            if (last_rx_tick != 0 && (now - last_rx_tick) > resp_timeout) {
+                state = WAIT_START_0;
+                payload_index = 0;
+                crc_index = 0;
+            }
+            last_rx_tick = now;
+
+            switch (state) {
+            case WAIT_START_0:
+                if (rx_byte == 0x00) {
+                    state = WAIT_START_1;
+                }
+                break;
+            case WAIT_START_1:
+                if (rx_byte == 0x00) {
+                    payload_index = 0;
+                    state = READ_PAYLOAD;
+                } else {
+                    state = WAIT_START_0;
+                }
+                break;
+            case READ_PAYLOAD:
+                if (payload_index < payload_len) {
+                    payload[payload_index++] = rx_byte;
+                } else {
+                    state = WAIT_START_0;
+                    break;
+                }
+                if (payload_index == payload_len) {
+                    crc_index = 0;
+                    state = READ_CRC;
+                }
+                break;
+            case READ_CRC:
+                if (crc_index < crc_len) {
+                    crc_bytes[crc_index++] = rx_byte;
+                } else {
+                    state = WAIT_START_0;
+                    break;
+                }
+                if (crc_index == crc_len) {
+                    state = WAIT_END_0;
+                }
+                break;
+            case WAIT_END_0:
+                if (rx_byte == 0xFF) {
+                    state = WAIT_END_1;
+                } else {
+                    state = WAIT_START_0;
+                }
+                break;
+            case WAIT_END_1:
+                if (rx_byte == 0xFF) {
+                    uint16_t crc_rx = static_cast<uint16_t>(crc_bytes[0]) |
+                                      (static_cast<uint16_t>(crc_bytes[1]) << 8);
+                    uint16_t crc_calc = crc16_ccitt(payload, payload_len);
+
+                    if (crc_rx != crc_calc) {
+                        ESP_LOGW(TAG, "CRC mismatch: rx=%04X calc=%04X", crc_rx, crc_calc);
+                        state = WAIT_START_0;
+                        break;
+                    }
+
+                    for (size_t j = 0; j < FLEX_SENSOR_COUNT; ++j) {
+                        raw_values[j] = static_cast<uint16_t>(payload[j * 2]) |
+                                        (static_cast<uint16_t>(payload[j * 2 + 1]) << 8);
+                    }
+                    flexsensor_filter_raw_values(raw_values, filtered_values);
+                    memcpy(s_values, filtered_values, sizeof(filtered_values));
+                    if (get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT)) {
+                        lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
+                        ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
+                    }
+                    s_valid_frame_count++;
+                    s_response_received = true;
+                }
+                state = WAIT_START_0;
+                break;
+            default:
+                state = WAIT_START_0;
+                break;
+            }
+        }
+    }
+}
+\end{lstlisting}
+
+Đoạn mã nguồn \ref{lst:flexsensor_processing} trình bày chi tiết về cách hệ thống xử lý dữ liệu từ cảm biến flexsensor sau khi nhận được qua UART. Hệ thống sẽ liên tục gửi yêu cầu và lắng nghe dữ liệu trả về kiểm tra tính hợp lệ của khung dữ liệu thông qua các byte đánh dấu và mã CRC, sau đó áp dụng bộ lọc Kalman để loại bỏ nhiễu và chuẩn hóa giá trị cho các nhiệm vụ tiếp theo
+
+\begin{lstlisting}[style=mypython, caption={Xử lý dữ liệu từ cảm biến IMU}, label={lst:imu_processing}]
+        static void imu_task(void *arg) {
+    (void)arg;
+
+    load_gyro_offsets_from_nvs();
+
+    ImuSample sample = {};
+    const TickType_t delay_ticks = pdMS_TO_TICKS(s_cfg.interval_ms);
+    TickType_t last_wake_tick = xTaskGetTickCount();
+    TickType_t last_time_us = last_wake_tick;
+    while (true) {
+        if (s_calibration_requested) {
+            s_calibration_requested = false;
+            s_calibrating = true;
+            calibrate_gyro();
+            save_gyro_offsets_to_nvs();
+            s_calibration_done_count++;
+            s_calibrating = false;
+        }
+
+        if (imu_driver_read(&sample)) {
+            if (!sample.data_ready) {
+                ESP_LOGW(TAG, "Data not ready yet");
+                lcd_service_set_imu_values(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false);
+            } else {
+                float f_ax = kf_ax.update(sample.ax);
+                float f_ay = kf_ay.update(sample.ay);
+                float f_az = kf_az.update(sample.az);
+                
+                float f_gx = kf_gx.update(sample.gx - gyro_offset_x) ;
+                float f_gy = kf_gy.update(sample.gy - gyro_offset_y);
+                float f_gz = kf_gz.update(sample.gz - gyro_offset_z);
+                
+                // Deadband cho gyro
+                if (std::abs(f_gx) < 3.0f) f_gx = 0.0f;
+                if (std::abs(f_gy) < 3.0f) f_gy = 0.0f;
+                if (std::abs(f_gz) < 3.0f) f_gz = 0.0f;
+
+                latest_ax = f_ax;
+                latest_ay = f_ay;
+                latest_az = f_az;
+                latest_gx = f_gx;
+                latest_gy = f_gy;
+                latest_gz = f_gz;
+
+                int64_t current_time_us = xTaskGetTickCount();
+                float dt = (float)(current_time_us - last_time_us) / 1000.0f;
+                last_time_us = current_time_us;
+                YawPitchRoll ypr = compute_yaw_pitch_roll(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, dt);
+                lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
+                ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
+            }
+        } else {
+            ESP_LOGE(TAG, "Failed to read IMU data");
+        }
+        vTaskDelayUntil(&last_wake_tick, delay_ticks);
+    }
+}
+\end{lstlisting}
+
+Đối với task IMU \ref{lst:imu_processing}, sau khi đọc dữ liệu từ cảm biến, hệ thống cũng sẽ áp dụng bộ lọc Kalman để loại bỏ nhiễu cho cả dữ liệu gia tốc và con quay hồi chuyển. Đối với dữ liệu con quay hồi chuyển, hệ thống cũng thực hiện bù offset dựa trên các giá trị đã được hiệu chỉnh trước đó.
+
+Cuối cùng dữ liệu sẽ được truyền đến máy tính thông qua BLE GATT với định dạng json để thu nhập dữ liệu cho việc huấn luyện mô hình AI: 
+\begin{lstlisting}[style=mypython, caption={Định dạng dữ liệu JSON của các cảm biến thông qua BLE GATT}, label={lst:build_json}]
+    static size_t build_sensor_json(char *out, size_t out_size) {
+    if (out == nullptr || out_size == 0) {
+        return 0;
+    }
+
+    int written = snprintf(out,
+                           out_size,
+                           "{\"timestamp\":%lld,\"imu\":{\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,\"gx\":%.3f,\"gy\":%.3f,\"gz\":%.3f},\"ypr\":{\"yaw\":%.3f,\"pitch\":%.3f,\"roll\":%.3f},\"flex\":{\"f1\":%.3f,\"f2\":%.3f,\"f3\":%.3f,\"f4\":%.3f,\"f5\":%.3f}}",
+                           static_cast<long long>(s_timestamp_ms),
+                           static_cast<double>(s_imu_values[0]),
+                           static_cast<double>(s_imu_values[1]),
+                           static_cast<double>(s_imu_values[2]),
+                           static_cast<double>(s_imu_values[3]),
+                           static_cast<double>(s_imu_values[4]),
+                           static_cast<double>(s_imu_values[5]),
+                           static_cast<double>(s_ypr_values[0]),
+                           static_cast<double>(s_ypr_values[1]),
+                           static_cast<double>(s_ypr_values[2]),
+                           static_cast<double>(s_flex_values[0]),
+                           static_cast<double>(s_flex_values[1]),
+                           static_cast<double>(s_flex_values[2]),
+                           static_cast<double>(s_flex_values[3]),
+                           static_cast<double>(s_flex_values[4]));
+
+    if (written < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+
+    if (static_cast<size_t>(written) >= out_size) {
+        return out_size - 1;
+    }
+
+    return static_cast<size_t>(written);
+}
+\end{lstlisting}
+
+\section{Hoàn thiện mã nguồn phần cứng và thu thập dữ liệu}
+
+Sau khi hoàn thiện phần mã nguồn cho cả hai vi điều khiển ESP32C6 và ESP32S3, thống thống găng tay có các chức năng chính như sau:
+
+\subsection{Giao diện màn hình cảm ứng AMOLED}
+Có thể hiển thị các ứng dụng trực tiếp ngay trên màn hình cảm ứng AMOLED tích hợp, bao gồm việc hiển thị thời gian thực các giá trị cảm biến từ IMU và Flex sensor, cũng như các thông tin khác như phần trăm pin, trạng thái kết nối Bluetooth, và các thông báo liên quan đến quá trình nhận diện ngôn ngữ ký hiệu.
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/main_display.png}}
+    \vspace*{1mm}
+    \caption{Giao diện màn hình chính của thiết bị đeo tay.}
+    \label{main_display}
+\end{figure}
+\subsection{Hiển thị thời gian thực của cảm biến IMU và Flex sensor}
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/data_realtime.png}}
+    \vspace*{1mm}
+    \caption{Giao diện ứng dụng hiển thị dữ liệu thời gian thực.}
+    \label{data_realtime}
+\end{figure}
+Thiết bị có khả năng hiển thị thời gian thực các giá trị cảm biến từ IMU và Flex sensor trên màn hình AMOLED tích hợp \ref{data_realtime}. Dữ liệu được cập nhật liên tục, cho phép người dùng có thể theo dõi các giá trị cảm biến ngay trên thiết bị mà không cần phải kết nối với máy tính. Điều này cũng giúp cho việc hiệu chỉnh cảm biến và kiểm tra hoạt động của thiết bị trở nên dễ dàng hơn.
+\subsection{Kết nối Bluetooth Low Energy (BLE)}
+Thiết bị có khả năng kết nối với máy tính thông qua BLE để truyền dữ liệu cảm biến thời gian thực \ref{ble_gatt}. Dữ liệu được truyền dưới dạng JSON thông qua BLE GATT, Ứng dụng này hiển thị đầy đủ trạng thái BLE sẵn có của thiết bị, bao gồm tên thiết bị, địa chỉ MAC, trạng thái kết nối, và các thông tin liên quan đến dịch vụ và đặc tính BLE. Điều này giúp người dùng có thể dễ dàng theo dõi và quản lý kết nối Bluetooth của thiết bị.
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/BLE_GATT.png}}
+    \vspace*{1mm}
+    \caption{Giao diện kết nối BLE}
+    \label{ble_gatt}
+\end{figure}
+\subsection{Đồng hồ thời gian thực (RTC)}
+Thiết bị được trang bị đồng hồ thời gian thực (RTC) \ref{rtc} để theo dõi thời gian chính xác, giúp hiển thị thời gian thực, hỗ trợ ghi log dữ liệu với dấu thời gian, và có thể được sử dụng cho các tính năng liên quan đến thời gian khác trong tương lai. Trên ứng dụng này có thể điều chỉnh lại thời gian của RTC, giúp cho việc đồng bộ thời gian giữa thiết bị và máy tính trở nên dễ dàng hơn, đặc biệt là khi thu thập dữ liệu cho việc huấn luyện mô hình AI, đảm bảo rằng dữ liệu được gắn dấu thời gian chính xác để có thể phân tích và sử dụng hiệu quả trong quá trình huấn luyện.
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/RTC.png}}
+    \vspace*{1mm}
+    \caption{Giao diện đồng hồ thời gian thực}
+    \label{rtc}
+\end{figure}
+\subsection{Hiển thị thông tin tài nguyên của thiết bị}
+Thiết bị có khả năng hiển thị thông tin về tài nguyên hệ thống, bao gồm phần trăm pin còn lại, mức độ sử dụng CPU và bộ nhớ, lượng tác vụ mà thiết bị đang chạy,....
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/resource_app.png}}
+    \vspace*{1mm}
+    \caption{Giao diện hiển thị thông tin tài nguyên}
+    \label{resource_app}
+\end{figure}
+
+\subsection{Thu thập dữ liệu cho huấn luyện mô hình AI}
+Phần thu thập dữ liệu được thực hiện thông qua kết nối BLE, dữ liệu cảm biến từ IMU và Flex sensor sẽ được truyền về máy tính dưới dạng JSON thông qua BLE GATT. Thông tin về dữ liệu và biểu đồ được hiển thị đồng bộ với dữ liệu được hiển thị trên màn hình AMOLED của thiết bị, giúp người dùng có thể theo dõi và kiểm tra dữ liệu cảm biến một cách trực quan trong quá trình thu thập dữ liệu cho việc huấn luyện mô hình AI. Trong phần này, người dùng sẽ thực hiện các ngôn ngữ ký hiệu theo hướng dẫn, và dữ liệu cảm biến sẽ được ghi lại cùng với nhãn (label) tương ứng với ngôn ngữ ký hiệu đó để tạo thành một tập dữ liệu huấn luyện cho mô hình AI.
+Các chức năng chính được hoàn thiện ở phần thu thập dữ liệu này bao gồm:
+\begin{itemize}
+    \item Giao diện hiển thị dữ liệu cảm biến thời gian thực trên máy tính, đồng bộ với dữ liệu hiển
+    thị trên màn hình AMOLED của thiết bị.
+    \item Tính năng ghi lại dữ liệu cảm biến cùng với nhãn (label)
+    tương ứng với ngôn ngữ ký hiệu được thực hiện, tạo thành một tập dữ liệu huấn luyện cho mô hình AI.
+    \item Tính năng quản lý và lưu trữ tập dữ liệu thu thập được, bao gồm việc phân loại dữ liệu theo nhãn và thời gian thu thập.
+    \item Tính năng xuất dữ liệu thu thập được được xuất ra định dạng CSV phù hợp cho việc huấn luyện mô hình AI
+\end{itemize}
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/view_realtime_data.png}}
+    \vspace*{1mm}
+    \caption{Giao diện hiển thị dữ liệu thời gian thực}
+    \label{view_realtime_data}
+\end{figure}
+Giao diện hiển thị dữ liệu thời gian thực trên máy tính \ref{view_realtime_data} được thiết kế với các thành phần chính bao gồm: scan và kết nối thiết bị BLE, hiển thị dữ liệu cảm biến thời gian thực, quản lý tập dữ liệu thu thập được, chọn các thành phần và xuất ra dataset cho việc huấn luyện mô hình AI và xem thông tin raw của thiết bị gửi đến máy tính.
+
+Thêm vào đó phần mềm này còn có thể tải lại những dữ liệu thô đã được thu thập trước đó để xem lại \ref{load_old_data}, chọn các thành phần thô để xuất ra dataset, giúp cho dataset được chất lượng hơn, tránh được các dữ liệu đưa vào mô hình có chất lượng kém.
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/load_old_data.png}}
+    \vspace*{1mm}
+    \caption{Giao diện tải lại dữ liệu cũ}
+    \label{load_old_data}
+\end{figure}
+Sau khi hoàn thiện các bước thu thập dữ liệu, tập dữ liệu sẽ được lưu và quản lý trên một thư mục \ref{export_dataset}, tên thư mục sẽ được gán nhãn theo đúng động tác ngôn ngữ ký hiệu mà người dùng thực hiện, ví dụ: thư mục "7\_You" sẽ chứa tất cả các dữ liệu cảm biến được thu thập khi người dùng thực hiện động tác "You". Số 7 sẽ là nhãn, còn chuỗi "You" sẽ là tên của động tác ngôn ngữ ký hiệu đó.
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/export_dataset.png}}
+    \vspace*{1mm}
+    \caption{Thư mục chứa dataset đã được thu thập và gán nhãn theo động tác ngôn ngữ ký hiệu.}
+    \label{export_dataset}
+\end{figure}
+
+\newpage
 \section{Huấn luyện mô hình}
+Sau khi hoàn thiện phần thu thập dữ liệu, tập dữ liệu đã được thu thập sẽ được sử dụng để huấn luyện mô hình AI cho việc nhận diện ngôn ngữ ký hiệu. Quá trình huấn luyện sẽ bao gồm các bước chính như sau:
+\begin{itemize}
+    \item Tải dữ liệu được thu thập trước đó lên môi trường huấn luyện, kiểm tra kiểu dữ liệu và số chiều, số lượng mẫu trong tập dữ liệu, đoạn mã nguồn được thực hiện như sau \ref{lst:load_dataset}.
+    \begin{lstlisting}[style=mypython, caption={Tải dữ liệu thu thập được và kiểm tra thông tin dữ liệu}, label={lst:load_dataset}]
+        
+    import os
+    import numpy as np
+    import pandas as pd
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    from pandas import read_csv
+    from numpy import dstack
+    from sklearn.model_selection import train_test_split
+    from sklearn.metrics import confusion_matrix, classification_report, f1_score, recall_score
+    from qkeras import QConv2D,QLSTM, QDense, QActivation
+    from qkeras.quantizers import quantized_bits, quantized_relu
+
+    import tensorflow as tf
+    from tensorflow.keras.models import Sequential
+    from tensorflow.keras.layers import (
+        TimeDistributed, Conv1D, MaxPooling1D, Flatten, Dropout, 
+        LSTM, RNN, GRU, Conv2D, MaxPooling2D, Dense, Reshape, Activation
+    )
+    from tensorflow.keras.optimizers import Adam
+    from tensorflow.keras import regularizers
+    from tensorflow.keras.utils import to_categorical
+    from tensorflow.keras.callbacks import EarlyStopping
+
+
+    def load_dataset_from_export(prefix='../../export', test_size=0.1, random_state=42):
+
+        export_path = prefix
+        if not os.path.isdir(export_path):
+            raise FileNotFoundError(f'Export folder not found: {export_path}')
+        
+        samples = []
+        labels = []
+        
+        for folder_name in sorted(os.listdir(export_path)):
+            folder_path = os.path.join(export_path, folder_name)
+            
+
+            if not os.path.isdir(folder_path):
+                continue
+            
+
+            try:
+                label = int(folder_name.split('_')[0])
+            except (ValueError, IndexError):
+                print(f"  Skipping folder {folder_name} - cannot extract label")
+                continue
+            
+
+            csv_count = 0
+            for filename in sorted(os.listdir(folder_path)):
+                if not filename.lower().endswith('.csv'):
+                    continue
+                
+                filepath = os.path.join(folder_path, filename)
+                
+
+                try:
+                    data = pd.read_csv(filepath, header=0)
+                    sample = data.iloc[:, 1:].values.astype(np.float32)  
+                    # sample = data.values.astype(np.float32)
+                    samples.append(sample)
+                    labels.append(label)
+                    csv_count += 1
+                except Exception as e:
+                    print(f" Error reading {filepath}: {e}")
+                    continue
+            
+            print(f"Loaded {csv_count} samples from {folder_name} (label {label})")
+        
+        if len(samples) == 0:
+            raise ValueError(f'No CSV files found in {export_path}')
+        
+        # Convert to numpy arrays
+        X = np.round(np.array(samples, dtype=np.float32), 3) # Shape: (N, 50, 11)
+        y = np.array(labels, dtype=np.int32)     # Shape: (N,)
+        
+        print(f"\nTotal loaded data shape: X={X.shape}, y={y.shape}")
+        print(f"Classes: {np.unique(y)}")
+        print(f"Samples per class: {np.bincount(y)}")
+        
+        # Split train/test
+        num_classes = len(np.unique(y))
+        stratify = y
+        
+        trainX, testX, trainy, testy = train_test_split(
+            X, y,
+            test_size=test_size,
+            random_state=random_state,
+            stratify=stratify
+        )
+        
+        print(f"\nTrain set: X shape {trainX.shape}, y shape {trainy.shape}")
+        print(f"Test set: X shape {testX.shape}, y shape {testy.shape}")
+        
+        # One-hot encode
+        trainy = to_categorical(trainy, num_classes=num_classes)
+        testy = to_categorical(testy, num_classes=num_classes)
+        
+        print(f"\nAfter one-hot encoding:")
+        print(f"trainX: {trainX.shape}, trainy: {trainy.shape}")
+        print(f"testX: {testX.shape}, testy: {testy.shape}")
+        
+        return trainX, trainy, testX, testy
+    # load the dataset, returns train and test X and y elements
+    def load_dataset(prefix=''):
+        return load_dataset_from_export(prefix='../../export')
+
+    def representative_dataset(trainx):
+        for i in range(100):
+            yield [trainx[i:i+1].astype(np.float32)]
+
+    # Load data
+    trainX, trainy, testX, testy = load_dataset()
+    \end{lstlisting}
+
+    \item Tiếp đến, dữ liệu được đưa vào mô hình AI để huấn luyện, trong đó sử dụng dụng lại mô hình được thiết kế và tối ưu hóa ở phần trước. Mã nguồn huấn luyện mô hình sẽ bao gồm việc định nghĩa kiến trúc mô hình, biên dịch mô hình với hàm mất mát và bộ tối ưu hóa phù hợp, tuy nhiên vì đâu dựa trên bộ dữ liệu tự tạo, chưa có cơ sở để đánh giá trực quan nhất về chất lượng dữ liệu, do đó, mô hình đã được chèn thêm một lớp weight để tránh việc mất cân bằng dữ liệu, sau đó huấn luyện mô hình, đồng thời theo dõi hiệu suất của mô hình trên tập kiểm tra để điều chỉnh các tham số nếu cần thiết.
+    Cụ thể mô hình có kiến trúc như sau:
+    \begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/model_SLR.png}}
+        \vspace*{1mm}
+        \caption{Kiến trúc mô hình AI cho việc nhận diện ngôn ngữ ký hiệu.}
+        \label{model_SLR}
+    \end{figure}
+    Trong đó mô hình sử dụng 2 Lớp Conv1D để trích xuất đặc trưng từ dữ liệu chuỗi thời gian và đặc trưng liên quan giữa các cảm biến. Sau đó là mô hình LSTM để học các đặc trưng theo thời gian, cuối cùng là lớp Dense để phân loại với hàm kích hoạt softmax. Mô hình cũng được tối ưu hóa với hàm mất mát categorical crossentropy và bộ tối ưu hóa Adam, đồng thời sử dụng EarlyStopping để tránh overfitting.
+
+    \item Khi huấn luyện mô hình, để kiểm tra và đánh giá hiệu suất của mô hình một cách toàn diện, nghiên cứu sử dụng mô hình gốc chưa được sử dụng kĩ thuật QAT và mô hình đã được sử dụng QAT với cùng một tập dữ liệu và một bộ siêu tham số được thiết lập giống nhau, sau đó so sánh hiệu suất của hai mô hình này trên tập kiểm tra để đánh giá tác động của việc sử dụng QAT đối với hiệu suất của mô hình.
+    Các thiết lập cho quá trình huấn luyện như sau
+    \begin{itemize}
+        \item Số epoch: 300
+        \item Batch size: 32
+        \item EarlyStopping patience: 30
+        \item HPO hyperband: optimizer Adam với mô hình QAT, learning rate 0.0005\\
+                    optimizer Adam với mô hình gốc, learning rate 0.003
+    \end{itemize}
+
+    \item Đánh giá mô hình: Sử dụng các chỉ số đánh giá như độ chính xác, độ nhạy, độ đặc hiệu,... để đánh giá hiệu suất của mô hình trên tập kiểm tra.
+    Đối với mô hình gốc, các chỉ số được thể hiện như bảng dưới đây: 
+    Quá trình huấn luyện: 
+    \begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/ort_c_LSTM_training_loss.png}}
+        \vspace*{1mm}
+        \caption{Biểu đồ quá trình huấn luyện của mô hình gốc.}
+        \label{training_loss}
+    \end{figure}
+
+    \begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/confubase_model.png}}
+        \vspace*{1mm}
+        \caption{Bảng ma trận nhầm lẫn của mô hình gốc trên tập kiểm tra.}
+        \label{confusion_matrix}
+    \end{figure}
+\begin{table}[h!]
+    \centering
+    \begin{tabular}{lcccc}
+             label   &  precision  &  recall  & f1-score   & support\\
+           0  &   1.0000  &  1.0000  &  1.0000    &    26\\
+           1  &   1.0000  &  1.0000  &  1.0000     &   33\\
+           2   &  1.0000  &  1.0000  &  1.0000     &   12\\
+           3   &  1.0000  &  1.0000  &  1.0000     &   11\\
+           4  &   1.0000  &  1.0000  &  1.0000     &   20\\
+           5  &  0.8929  &  1.0000  &  0.9434     &   25\\
+           6  &   1.0000   & 1.0000  &  1.0000     &   22\\
+           7  &   1.0000   & 0.8929  &  0.9434     &   28\\
+           8  &   1.0000   & 1.0000  &  1.0000     &   21\\
+
+    accuracy & &  &                       0.9848   &    198\\
+   macro avg &    0.9881 &   0.9881  &  0.9874    &   198 \\
+weighted avg  &   0.9865  &  0.9848  &  0.9848    &   198 \\
+\end{tabular}
+    \caption{Bảng đánh giá hiệu suất của mô hình gốc trên tập kiểm tra
+    với các chỉ số precision, recall, f1-score và support cho từng lớp.}
+    \label{model_original_report}
+\end{table}
+
+     \begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/model_SLR.png}}
+        \vspace*{1mm}
+        \caption{Kiến trúc mô hình AI cho việc nhận diện ngôn ngữ ký hiệu.}
+        \label{model_SLR}
+    \end{figure}
+    \item Triển khai mô hình: Sau khi có được một mô hình AI với hiệu suất tốt, triển khai mô hình này vào thiết bị đeo tay để thực hiện việc nhận diện ngôn ngữ ký hiệu trong thời gian thực.
+\end{itemize}
+
 \section{Kết quả và đánh giá}
 \end{document}
