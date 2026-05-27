@@ -36,6 +36,7 @@ idf_component_register(SRCS
                                 "services/audio/6_Name.pcm"
                                 "services/audio/7_You.pcm"
                                 "services/audio/8_Thank_you.pcm"
+                                "services/audio/9_Good_bye.pcm"
                                 )   
                     
 spiffs_create_partition_image(storage ../spiffs FLASH_IN_PROJECT)

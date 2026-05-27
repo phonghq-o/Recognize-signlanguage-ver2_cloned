@@ -282,7 +282,8 @@ static bool run_inference_once()
             }
         }
     }
-    if(max_val < 0.96f) {
+    ESP_LOGI(TAG, "predicted_label=%d max_val=%.4f" PRId64, predicted_label, max_val);
+    if(max_val < 0.98f) {
         predicted_label = 0; // treat as unknown if confidence is low
     }
     audio_service_play_index(predicted_label);
