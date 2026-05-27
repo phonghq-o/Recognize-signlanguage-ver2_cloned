@@ -876,14 +876,15 @@ Sau khi hoàn thiện phần thu thập dữ liệu, tập dữ liệu đã đư
     \end{itemize}
 
     \item Đánh giá mô hình: Sử dụng các chỉ số đánh giá như độ chính xác, độ nhạy, độ đặc hiệu,... để đánh giá hiệu suất của mô hình trên tập kiểm tra.
-    Đối với mô hình gốc, các chỉ số được thể hiện như bảng dưới đây: 
+    Đối với mô hình gốc, các chỉ số được thể hiện như bảng dưới đây \ref{model_original_report} và biểu đồ quá trình huấn luyện \ref{training_loss}, ma trận nhầm lẫn \ref{confusion_matrix}.: 
     Quá trình huấn luyện: 
-    \begin{figure}[h!]
+
+\begin{figure}[h!]
     \centering{\includegraphics[width=1\textwidth]{../img/ori_c_LSTM_training_loss.png}}
         \vspace*{1mm}
         \caption{Biểu đồ quá trình huấn luyện của mô hình gốc.}
         \label{training_loss}
-    \end{figure}
+\end{figure}
 
     \begin{figure}[h!]
     \centering{\includegraphics[width=1\textwidth]{../img/confubase_model.png}}
@@ -891,9 +892,12 @@ Sau khi hoàn thiện phần thu thập dữ liệu, tập dữ liệu đã đư
         \caption{Bảng ma trận nhầm lẫn của mô hình gốc trên tập kiểm tra.}
         \label{confusion_matrix}
     \end{figure}
+
+
 \begin{table}[h!]
     \centering
-    \begin{tabular}{lcccc}
+        \begin{tabular}{lcccc}
+
              label   &  precision  &  recall  & f1-score   & support\\
            0  &   1.0000  &  1.0000  &  1.0000    &    26\\
            1  &   1.0000  &  1.0000  &  1.0000     &   33\\
@@ -908,20 +912,204 @@ Sau khi hoàn thiện phần thu thập dữ liệu, tập dữ liệu đã đư
     accuracy & &  &                       0.9848   &    198\\
    macro avg &    0.9881 &   0.9881  &  0.9874    &   198 \\
 weighted avg  &   0.9865  &  0.9848  &  0.9848    &   198 \\
+    Precision & & & & 0.9865 \\
+    Recall & & & &  0.9848 \\
+    F1-Score & & & & 0.9848 \\
 \end{tabular}
     \caption{Bảng đánh giá hiệu suất của mô hình gốc trên tập kiểm tra
     với các chỉ số precision, recall, f1-score và support cho từng lớp.}
     \label{model_original_report}
 \end{table}
 
-     \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/model_SLR.png}}
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss.png}}
         \vspace*{1mm}
-        \caption{Kiến trúc mô hình AI cho việc nhận diện ngôn ngữ ký hiệu.}
-        \label{model_SLR}
-    \end{figure}
-    \item Triển khai mô hình: Sau khi có được một mô hình AI với hiệu suất tốt, triển khai mô hình này vào thiết bị đeo tay để thực hiện việc nhận diện ngôn ngữ ký hiệu trong thời gian thực.
+        \caption{Biểu đồ quá trình huấn luyện của mô hình sử dụng QAT.}
+        \label{training_loss_qat}
+\end{figure}
+
+Đối với mô hình đã được sử dụng QAT, các chỉ số được thể hiện như bảng dưới đây:
+\begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/confuqat_model.png}}
+        \vspace*{1mm}
+        \caption{Bảng ma trận nhầm lẫn của mô hình sử dụng QAT trên tập kiểm tra.}
+        \label{confusion_matrix_qat}
+\end{figure}
+
+    \begin{table}[h!]
+        \centering
+        \begin{tabular}{lcccc}
+                &precision  &  recall  & f1-score   & support\\
+
+            0   &  1.0000  &  0.9231  &  0.9600    &    26 \\
+            1   &  0.9429  &  1.0000  &  0.9706    &    33 \\
+            2   &  1.0000  &  1.0000  &  1.0000    &   12 \\
+            3   &  1.0000  &  1.0000  &  1.0000    &     11 \\
+            4   &  1.0000  &  1.0000  &  1.0000    &    20 \\
+            5   &  0.8846  &  0.9200  &  0.9020    &    25 \\
+            6   &  1.0000  &  1.0000  &  1.0000    &    22 \\
+            7   &  0.9259  &  0.8929  &  0.9091    &    28 \\
+            8   &  1.0000  &  1.0000  &  1.0000    &    21 \\
+                accuracy    &&&                     0.9646    &  198 \\
+                macro avg  &   0.9726 &   0.9707   & 0.9713    &   198 \\
+                weighted avg  &   0.9654  & 0.9646  &  0.9646     &  198 \\
+                Precision &&& 0.9654 \\
+                Recall   &&& 0.9646 \\
+                F1-Score &&& 0.9646 \\
+        \end{tabular}
+        \caption{Bảng đánh giá hiệu suất của mô hình sử dụng QAT trên tập kiểm tra
+        với các chỉ số precision, recall, f1-score và support cho từng lớp.}
+        \label{model_qat_report}
+    \end{table}
+Và cuối cùng trích xuất mô hình, so sánh với mô hình gốc \ref{model_comparison}, kết quả mô hình sử dụng phương pháp QAT sau cùng có kích thước là 132.13KB, giảm 2,2 lần so với mô hình gốc:
+\begin{table}[h!]
+    \centering
+\begin{tabular}{|l|c|c|}
+\hline
+Mô hình               & Base   & QAT \\
+Độ chính xác (Acc)     &        98.48 \% &        97.98 \% \\
+Kích thước file        &       294.54 KB &       132.13 KB \\
+\hline
+\end{tabular}
+    \caption{Bảng so sánh hiệu suất và kích thước của mô hình gốc và mô hình sử dụng QAT.}
+    \label{model_comparison}    
+\end{table}
+    \item Triển khai mô hình: Sau khi có được một mô hình AI với hiệu suất tốt, triển khai mô hình này vào thiết bị đeo tay để thực hiện việc nhận diện ngôn ngữ ký hiệu trong thời gian thực. Trên ESP32S3, mô hình QAT sẽ được nạp vào bộ nhớ flash của ESP32S3, sau đó trên vi điều khiển sẽ đọc giá trị trực tiếp từ các cảm biến và đưa vào mô hình dự đoán, đồng thời xuất kết quả dự đoán ra màn hình AMOLED và phát các file âm thanh tương đương với ngôn ngữ ký hiệu được nhận diện, giúp người dùng có thể hiểu được ngôn ngữ ký hiệu mà họ đang thực hiện một cách trực quan và dễ dàng hơn. 
+\begin{lstlisting}[style=mypython, caption={Triển khai mô hình AI trên ESP32S3}, label={lst:get_sensor_data}]
+void push_sample(float ax,
+						float ay,
+						float az,
+						float gx,
+						float gy,
+						float gz,
+						const float *flex,
+						size_t flex_count)
+{
+	if (flex == NULL || flex_count < FLEX_SENSOR_COUNT) {
+		return;
+	}
+
+	portENTER_CRITICAL(&s_prepare_mux);
+
+	size_t write_index = 0;
+	if (s_count < PREPARE_DATA_FRAME_COUNT) {
+		write_index = s_count;
+		++s_count;
+	} else {
+		memmove(&s_window[0][0],
+				&	s_window[1][0],
+				(PREPARE_DATA_FRAME_COUNT - 1) * PREPARE_DATA_FEATURE_COUNT * sizeof(float));
+		write_index = PREPARE_DATA_FRAME_COUNT - 1;
+	}
+
+	s_window[write_index][0] = ax;
+	s_window[write_index][1] = ay;
+	s_window[write_index][2] = az;
+	s_window[write_index][3] = gx;
+	s_window[write_index][4] = gy;
+	s_window[write_index][5] = gz;
+	s_window[write_index][6] = flex[0];
+	s_window[write_index][7] = flex[1];
+	s_window[write_index][8] = flex[2];
+	s_window[write_index][9] = flex[3];
+	s_window[write_index][10] = flex[4];
+
+	portEXIT_CRITICAL(&s_prepare_mux);
+}
+
+
+
+bool prepare_data_is_ready(void)
+{
+	return s_count >= PREPARE_DATA_FRAME_COUNT;
+}
+
+bool prepare_data_get_window(float *out, size_t out_len)
+{
+	if (s_count < PREPARE_DATA_FRAME_COUNT) {
+		return false;
+	}
+	
+	if (out == NULL) {
+		return false;
+	}
+
+	const size_t expected = PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT;
+	if (out_len < expected) {
+		return false;
+	}
+
+	portENTER_CRITICAL(&s_prepare_mux);
+	if (s_count < PREPARE_DATA_FRAME_COUNT) {
+		portEXIT_CRITICAL(&s_prepare_mux);
+		return false;
+	}
+
+	memcpy(out, s_window, sizeof(s_window));
+	portEXIT_CRITICAL(&s_prepare_mux);
+	return true;
+}
+\end{lstlisting}
+Đoãn mã nguồn \ref{lst:get_sensor_data} trình bày chi tiết về cách thức triển khai mô hình AI trên ESP32S3, trong đó dữ liệu cảm biến từ IMU và Flex sensor được đưa vào một cửa sổ trượt (sliding window) để chuẩn bị dữ liệu cho mô hình dự đoán. Cửa sổ này sẽ chứa một số lượng mẫu nhất định (PREPARE\_DATA\_FRAME\_COUNT) với các đặc trưng từ cả hai loại cảm biến, sau đó dữ liệu này sẽ được đưa vào mô hình AI \ref{lst:deploy_model}
+
+\begin{lstlisting}[style=mypython, caption={Đưa dữ liệu vào mô hình AI để dự đoán}, label={lst:deploy_model}]
+    float sensor_data[PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT] = {};
+    if (!prepare_data_get_window(sensor_data, PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT)) {
+        ESP_LOGW(TAG, "Not enough sensor data for inference, waiting for next sample");
+        return false;
+    }
+    int out_index = 0;
+    for (int h = 0; h < height; ++h) {
+        for (int w = 0; w < width; ++w) {
+            for (int c = 0; c < channels; ++c) {
+                float value = 0.0f;
+                if (h < PREPARE_DATA_FRAME_COUNT && w < PREPARE_DATA_FEATURE_COUNT && c == 0) {
+                    value = sensor_data[h * PREPARE_DATA_FEATURE_COUNT + w];
+                }
+                s_input->data.f[out_index++] = value;
+            }
+        }
+    }
+    int64_t start_time = esp_timer_get_time();
+    TfLiteStatus invoke_status = s_interpreter->Invoke();
+    int64_t end_time = esp_timer_get_time();
+
+    if (invoke_status != kTfLiteOk) {
+        ESP_LOGE(TAG, "Invoke failed");
+        return false;
+    }
+
+    int64_t infer_us = end_time - start_time;
+    float *y_pred = s_output->data.f;
+    int num_classes = (int)(s_output->bytes / sizeof(float));
+    int predicted_label = 0;
+    float max_val = 0.0f;
+    if (num_classes > 0) {
+        max_val = y_pred[0];
+        for (int i = 1; i < num_classes; ++i) {
+            if (y_pred[i] > max_val) {
+                max_val = y_pred[i];
+                predicted_label = i;
+            }
+        }
+    }
+    if(max_val < 0.96f) {
+        predicted_label = 0; // treat as unknown if confidence is low
+    }
+    audio_service_play_index(predicted_label);
+
+\end{lstlisting}
 \end{itemize}
 
 \section{Kết quả và đánh giá}
+
+Khi triển khai mô hình AI trên thiết bị đeo tay và thực hiện việc nhận diện ngôn ngữ ký hiệu trong thời gian thực, kết quả cho thấy mô hình có khả năng nhận diện chính xác các động tác ngôn ngữ ký hiệu mà người dùng thực hiện, đồng thời phản hồi nhanh chóng với độ trễ thấp với trung bình 130ms cho một động tác \ref{ai_app} , giúp người dùng có thể sử dụng thiết bị một cách hiệu quả và thuận tiện. Mô hình đã được tối ưu hóa với kỹ thuật QAT cũng cho thấy hiệu suất tốt trên thiết bị, với kích thước mô hình giảm đáng kể so với mô hình gốc, trong khi vẫn duy trì được độ chính xác cao trong việc nhận diện ngôn ngữ ký hiệu. Tác giả cũng đã thực hiện một câu ngắn gọn "xin chào, tôi rất vui gặp bạn, cám ơn" bằng ngôn ngữ ký hiệu và thiết bị đã nhận diện chính xác trong khoảng thời gian 10 giây, đồng thời phát ra âm thanh tương ứng mỗi khi hoàn thành một động tác. Đồng thời, thời lượng pin đo được khi hoạt động thực tế là khoảng 2 tiếng liên tục và có thể dễ dàng sạc thiết bị thông qua cổng USB-C, giúp người dùng có thể sử dụng thiết bị trong thời gian dài mà không cần lo lắng về việc hết pin giữa chừng. Kết quả này cho thấy thiết bị đeo tay có khả năng hoạt động ổn định và hiệu quả trong việc nhận diện ngôn ngữ ký hiệu, đồng thời cung cấp trải nghiệm người dùng tốt với thời lượng pin đủ để sử dụng trong các hoạt động hàng ngày.
+\begin{figure}[h!]
+    \centering{\includegraphics[width=1\textwidth]{../img/AI_APP.png}}
+        \vspace*{1mm}
+        \caption{Hiệu năng khi hoạt động thực tế.}
+        \label{ai_app}
+\end{figure}
+
 \end{document}

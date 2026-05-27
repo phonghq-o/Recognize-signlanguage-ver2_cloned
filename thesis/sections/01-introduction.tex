@@ -1,7 +1,7 @@
 \documentclass[./thesis.tex]{subfiles}
 \begin{document}
 
-\chapter{Phần mở đầu: Giới thiệu (Introduction)}
+\chapter{Giới thiệu}
 \section*{Nội dung chính (Main Content)}
 \section{Lý do chọn đề tài}
 Trong những năm gần đây, sự phát triển mạnh mẽ của lĩnh vực Trí tuệ nhân tạo (AI) và đặc biệt là xu hướng AI trên thiết bị biên (Edge AI) đã mở ra nhiều ứng dụng thực tiễn trong các hệ thống nhúng như thiết bị đeo, nhà thông minh, và giám sát công nghiệp. Tuy nhiên, việc triển khai các mô hình học sâu trên các nền tảng phần cứng hạn chế tài nguyên như vi điều khiển (ví dụ: ESP32-S3) vẫn là một thách thức lớn do các ràng buộc nghiêm ngặt về bộ nhớ, năng lực tính toán và tiêu thụ năng lượng. Trong số các mô hình xử lý dữ liệu chuỗi thời gian, kiến trúc kết hợp giữa mạng tích chập và mạng hồi tiếp (CNN–LSTM hay C-LSTM) đã chứng minh hiệu quả cao trong việc khai thác cả đặc trưng không gian và quan hệ thời gian của dữ liệu. Tuy nhiên, các mô hình này thường có số lượng tham số lớn và yêu cầu tài nguyên tính toán cao, khiến việc triển khai trực tiếp trên các thiết bị nhúng trở nên khó khả thi. Do đó, bài toán đặt ra là làm thế nào để nén (model compression) và tối ưu hóa (model optimization) các mô hình C-LSTM nhằm giảm kích thước mô hình, giảm độ trễ suy luận (inference latency), trong khi vẫn duy trì được độ chính xác chấp nhận được. Các kỹ thuật như lượng tử hóa (quantization), đặc biệt là Quantization-Aware Training (QAT), pruning, và thiết kế lại kiến trúc mô hình đóng vai trò quan trọng trong việc giải quyết bài toán này. Xuất phát từ những yêu cầu thực tiễn đó, đề tài “Nén và tối ưu hóa mô hình C-LSTM cho các thiết bị hạn chế tài nguyên” được lựa chọn với mục tiêu nghiên cứu, đánh giá và đề xuất các phương pháp hiệu quả để triển khai mô hình học sâu trên các nền tảng nhúng, góp phần thúc đẩy khả năng ứng dụng của AI trong các hệ thống edge computing.
@@ -57,12 +57,5 @@ Việc kết hợp giữa đánh giá định lượng và kiểm chứng trong 
 
 Kết quả đạt được cho thấy hiệu quả rõ rệt của phương pháp đề xuất trong việc tối ưu hóa mô hình học sâu cho các thiết bị nhúng hạn chế tài nguyên, khi vẫn đảm bảo độ chính xác trong khi giảm đáng kể kích thước mô hình, độ trễ suy luận và mức sử dụng bộ nhớ. Đồng thời, việc triển khai mô hình theo hướng TinyML trên vi điều khiển (MCU) chứng minh khả năng ứng dụng thực tế trong các hệ thống tiêu thụ năng lượng thấp. Cụ thể, giải pháp này đặc biệt phù hợp với các thiết bị hoạt động bằng pin và yêu cầu xử lý thời gian thực, chẳng hạn như thiết bị đeo thông minh hỗ trợ nhận diện ngôn ngữ ký hiệu, nơi hệ thống có thể hoạt động độc lập mà không cần kết nối đến máy chủ trung tâm. Nhờ đó, không chỉ giảm tiêu thụ năng lượng và độ trễ truyền dữ liệu, mà còn nâng cao tính riêng tư và khả năng triển khai linh hoạt trong nhiều bối cảnh thực tế.
 
-\section{Cấu trúc luận văn}
-Với bạn: có thể nói về:
-\begin{itemize}
-  \item AI on edge (ESP32-S3)
-  \item Giới hạn phần cứng
-  \item Nhu cầu tối ưu model
-\end{itemize}
 
 \end{document}

@@ -1,26 +1,46 @@
 \documentclass[./thesis.tex]{subfiles}
 \begin{document}
 
-\chapter{Cơ sở lý thuyết (Background / Literature Review)}
+\chapter{Cơ sở lý thuyết}
 \section{Phần cơ sở lý thuyết cho thiết kế và tối ưu mô hình học máy}
 \subsection{Cơ sở lý thuyết về TinyML}
 TinyML là một nhánh của học máy tập trung vào việc triển khai các mô hình trí tuệ nhân tạo trực tiếp trên các thiết bị có tài nguyên cực kỳ hạn chế như vi điều khiển (Microcontroller Unit - MCU). Khác với các hệ thống AI truyền thống phụ thuộc vào máy chủ hoặc các thiết bị có năng lực tính toán cao, TinyML hướng tới việc thực hiện suy luận (inference) ngay tại thiết bị biên với mức tiêu thụ năng lượng thấp, độ trễ nhỏ và khả năng hoạt động độc lập.
 
 Về mặt kiến trúc, một hệ thống TinyML điển hình bao gồm ba thành phần chính:
-(1) mô hình học sâu đã được huấn luyện và tối ưu hóa
-(2) môi trường runtime nhẹ (ví dụ: TensorFlow Lite Micro)
-(3) phần cứng nhúng với các ràng buộc về bộ nhớ và năng lượng. Do giới hạn phần cứng, các mô hình sử dụng trong TinyML thường phải trải qua các bước tối ưu hóa như lượng tử hóa (quantization), cắt tỉa tham số (pruning), và thiết kế lại kiến trúc theo hướng lightweight.
+(1) mô hình học sâu đã được huấn luyện và tối ưu hóa \\
+(2) môi trường runtime nhẹ như TensorFlow Lite Micro \\
+(3) phần cứng nhúng với các ràng buộc về bộ nhớ và năng lượng. Do giới hạn phần cứng, các mô hình sử dụng trong TinyML thường phải trải qua các bước tối ưu hóa như lượng tử hóa (quantization), cắt tỉa tham số (pruning), và thiết kế lại kiến trúc theo hướng lightweight. \\
 
 Một trong những kỹ thuật quan trọng nhất trong TinyML là lượng tử hóa (quantization), trong đó các tham số của mô hình được chuyển từ dạng dấu chấm động (float32) sang dạng số nguyên (int8 hoặc thấp hơn), giúp giảm đáng kể kích thước mô hình và tăng tốc độ suy luận. Đặc biệt, phương pháp Quantization-Aware Training (QAT) cho phép mô hình học được cách thích nghi với sai số lượng tử hóa ngay trong quá trình huấn luyện, từ đó duy trì độ chính xác tốt hơn so với lượng tử hóa sau huấn luyện (post-training quantization).
 
 Ngoài ra, việc tối ưu kiến trúc mô hình cũng đóng vai trò quan trọng trong TinyML. Các nghiên cứu gần đây cho thấy rằng việc thiết kế các mô hình lightweight hoặc sử dụng các biến thể đơn giản hơn (ví dụ: thay LSTM bằng GRU hoặc các kiến trúc RNN đơn giản) có thể giúp giảm đáng kể chi phí tính toán mà vẫn đảm bảo hiệu năng.
 
-\subsection{Tổng quan các nghiên cứu liên quan}
-\subsubsection{Cơ sở lý thuyết về CNN}
-Mạng nơ-ron tích chập (Convolutional Neural Network – CNN) là một mô hình học sâu được thiết kế nhằm khai thác hiệu quả các đặc trưng cục bộ và cấu trúc không gian của dữ liệu thông qua phép toán tích chập. Trong đó, các bộ lọc (kernel) được trượt trên dữ liệu đầu vào để trích xuất các đặc trưng quan trọng như xu hướng, mẫu lặp hoặc tín hiệu đặc trưng, từ đó tạo ra các bản đồ đặc trưng (feature maps). Một kiến trúc CNN điển hình bao gồm các lớp tích chập để trích xuất đặc trưng, hàm kích hoạt phi tuyến (như ReLU) để tăng khả năng biểu diễn, các lớp pooling nhằm giảm kích thước dữ liệu và giữ lại thông tin quan trọng, và cuối cùng là các lớp fully connected phục vụ cho việc phân loại. Trong bối cảnh xử lý dữ liệu chuỗi thời gian, CNN thường được triển khai dưới dạng 1D CNN, cho phép trích xuất hiệu quả các đặc trưng theo chiều thời gian từ dữ liệu cảm biến. Ưu điểm của CNN là khả năng tự động học đặc trưng và tính toán hiệu quả, tuy nhiên mô hình này gặp hạn chế trong việc nắm bắt các quan hệ phụ thuộc dài hạn. Do đó, trong nhiều nghiên cứu, CNN thường được kết hợp với các mô hình hồi tiếp như LSTM để tạo thành kiến trúc C-LSTM, trong đó CNN đảm nhiệm vai trò trích xuất đặc trưng đầu vào, còn LSTM học các phụ thuộc theo thời gian, từ đó nâng cao hiệu năng trong các bài toán nhận diện chuỗi phức tạp như nhận diện ngôn ngữ ký hiệu.
+% \subsection{Tổng quan các nghiên cứu liên quan}
+\subsection{Cơ sở lý thuyết về CNN}
+Mạng nơ-ron tích chập (Convolutional Neural Network – CNN)  là một mô hình học sâu được thiết kế nhằm khai thác hiệu quả các đặc trưng cục bộ và cấu trúc không gian của dữ liệu thông qua phép toán tích chập. Trong kiến trúc CNN, ba loại lớp chính thường được sử dụng là: lớp tích chập (convolutional layer), lớp gộp (pooling layer) và lớp kết nối đầy đủ (fully connected layer).
 
-\subsubsection{Cơ sở lý thuyết về LSTM}
-Mạng nơ-ron hồi tiếp có bộ nhớ dài ngắn hạn (Long Short-Term Memory – LSTM) là một kiến trúc mở rộng của mạng nơ-ron hồi tiếp (Recurrent Neural Network – RNN), được thiết kế nhằm mô hình hóa hiệu quả các dữ liệu chuỗi bằng cách học các phụ thuộc theo thời gian. Điểm cốt lõi của LSTM nằm ở việc sử dụng một trạng thái bộ nhớ (cell state) chạy xuyên suốt toàn bộ chuỗi, cho phép thông tin được duy trì và cập nhật một cách có kiểm soát qua từng bước thời gian. Tại mỗi thời điểm $t$, LSTM nhận đầu vào $x_t$, trạng thái ẩn trước đó $h_{t-1}$ và trạng thái bộ nhớ trước đó $c_{t-1}$, sau đó sử dụng các hàm kích hoạt sigmoid và tanh để điều khiển luồng thông tin thông qua ba cổng chính.
+Lớp tích chập đóng vai trò trung tâm. Nó xử lý dữ liệu đầu vào bằng cách sử dụng các bộ lọc có thể học (learnable filters - hay kernel) để trích xuất các đặc trưng có ý nghĩa. Đối với dữ liệu hình ảnh, quá trình này giống như việc áp dụng một bộ lọc lên các vùng cục bộ để nắm bắt các đặc trưng không gian như đường viền (edges) hoặc kết cấu (textures)\ref{fig: cnn}. Tương tự, đối với dữ liệu một chiều như chuỗi thời gian, lớp tích chập có thể nắm bắt các mẫu thời gian cục bộ (local temporal patterns) bằng cách trích xuất các đặc trưng từ các bước thời gian lân cận.
+
+Tương tự như quá trình tích chập, quá trình gộp (pooling) cũng hoạt động bằng cách trượt một cửa sổ dọc theo dữ liệu đầu vào. Tuy nhiên, nó không chứa các trọng số có thể học. Thay vào đó, nó áp dụng các hàm tổng hợp như giá trị lớn nhất (max) hoặc trung bình (average) trong mỗi vùng cục bộ. Mặc dù quá trình này dẫn đến việc mất mát một lượng thông tin nhất định, nhưng nó làm giảm độ phức tạp tính toán một cách hiệu quả, cải thiện hiệu năng và giúp giảm thiểu hiện tượng quá khớp (overfitting) trong mạng CNN.
+
+Lớp kết nối đầy đủ (Fully Connected - FC layer) là lớp mà trong đó mỗi nơ-ron đều được kết nối với tất cả các nơ-ron ở lớp liền trước nó. Nó tiếp nhận các đặc trưng cấp cao đã được trích xuất bởi lớp tích chập và lớp gộp để thực hiện tác vụ phân loại cuối cùng.
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/CNN.png}}
+    \vspace*{1mm}
+    \caption{Minh họa về việc trích xuất đặc trưng cục bộ bằng CNN.}
+    \label{fig: cnn}
+\end{figure}
+
+
+\subsection{Cơ sở lý thuyết về LSTM}
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/lstm_cell.png}}
+    \vspace*{1mm}
+    \caption{Cấu trúc LSTM.}
+    \label{fig:lstm_cell}
+\end{figure}
+Mạng nơ-ron hồi tiếp có bộ nhớ dài ngắn hạn (Long Short-Term Memory – LSTM) \ref{fig:lstm_cell} là một kiến trúc mở rộng của mạng nơ-ron hồi tiếp (Recurrent Neural Network – RNN), được thiết kế nhằm mô hình hóa hiệu quả các dữ liệu chuỗi bằng cách học các phụ thuộc theo thời gian. Điểm cốt lõi của LSTM nằm ở việc sử dụng một trạng thái bộ nhớ (cell state) chạy xuyên suốt toàn bộ chuỗi, cho phép thông tin được duy trì và cập nhật một cách có kiểm soát qua từng bước thời gian. Tại mỗi thời điểm $t$, LSTM nhận đầu vào $x_t$, trạng thái ẩn trước đó $h_{t-1}$ và trạng thái bộ nhớ trước đó $c_{t-1}$, sau đó sử dụng các hàm kích hoạt sigmoid và tanh để điều khiển luồng thông tin thông qua ba cổng chính.
 
 Cổng quên (forget gate) được định nghĩa bởi hàm sigmoid, có nhiệm vụ quyết định phần nào của trạng thái bộ nhớ trước đó cần được giữ lại hoặc loại bỏ, thông qua biểu thức $f_t = \sigma(W_t [h_{t-1}, x_t] + b_f)$. Tiếp theo, cổng vào (input gate) xác định thông tin mới sẽ được thêm vào bộ nhớ, bao gồm hai thành phần: một vector điều khiển $i_t = \sigma(W_i [h_{t-1}, x_t] + b_i)$ và một vector ứng viên $C_t = \tanh(W_c [h_{t-1}, x_t] + b_c)$, trong đó $C_t$ chứa các giá trị có thể được cập nhật vào trạng thái bộ nhớ. Trạng thái bộ nhớ mới $C_t$ được cập nhật bằng cách kết hợp giữa thông tin cũ và thông tin mới theo công thức $C_t = f_t \odot C_{t-1} + i_t \odot C_t$, trong đó $\odot$ là phép nhân từng phần tử.
 
@@ -28,7 +48,7 @@ Sau khi cập nhật trạng thái bộ nhớ, cổng đầu ra (output gate) qu
 
 Về mặt trực quan, LSTM hoạt động như một hệ thống có khả năng “ghi nhớ có chọn lọc”, trong đó các cổng đóng vai trò như các bộ điều khiển cho phép mô hình quyết định khi nào nên giữ, cập nhật hoặc loại bỏ thông tin. Nhờ đó, LSTM có thể học được các mối quan hệ phức tạp trong dữ liệu chuỗi, bao gồm cả các phụ thuộc ngắn hạn và dài hạn, và được ứng dụng rộng rãi trong nhiều bài toán như xử lý ngôn ngữ tự nhiên, nhận dạng giọng nói, và phân tích dữ liệu cảm biến theo thời gian.
 
-\subsubsection{Kiến trúc C-LSTM}
+\subsection{Kiến trúc C-LSTM}
 Kiến trúc kết hợp giữa mạng nơ-ron tích chập và mạng hồi tiếp LSTM (C-LSTM) là một mô hình lai được thiết kế nhằm khai thác đồng thời đặc trưng cục bộ và phụ thuộc theo thời gian trong dữ liệu chuỗi. Về bản chất, C-LSTM thực hiện hai giai đoạn xử lý chính: trích xuất đặc trưng bằng CNN và mô hình hóa chuỗi bằng LSTM. Ở giai đoạn đầu, dữ liệu đầu vào dạng chuỗi thời gian $X \in \mathbb{R}^{T \times d}$ (với $T$ là số bước thời gian và $d$ là số đặc trưng tại mỗi thời điểm) được đưa qua một hoặc nhiều lớp CNN 1D. Các lớp này sử dụng nhiều bộ lọc với kích thước kernel khác nhau để trích xuất các mẫu cục bộ theo thời gian, chẳng hạn như các biến đổi ngắn hạn, dao động hoặc các pattern đặc trưng trong tín hiệu. Kết quả của CNN là một tập các bản đồ đặc trưng (feature maps), thường có dạng $F \in \mathbb{R}^{T' \times k}$, trong đó $T'$ có thể thay đổi tùy theo stride và pooling, còn $k$ là số lượng filters.
 
 Các feature maps này sau đó được tái cấu trúc (reshape) thành chuỗi đặc trưng để đưa vào LSTM. Mỗi vector đặc trưng tại một bước thời gian đóng vai trò như đầu vào $x_t$ của LSTM. Tại đây, LSTM thực hiện việc học các phụ thuộc theo thời gian thông qua trạng thái ẩn $h_t$ và trạng thái bộ nhớ $C_t$, cho phép mô hình hiểu được sự tiến hóa của các đặc trưng theo thời gian. Việc sử dụng LSTM sau CNN giúp mô hình không chỉ nhận diện được các mẫu cục bộ mà còn học được mối quan hệ giữa các mẫu này ở các thời điểm khác nhau, từ đó cải thiện khả năng phân biệt các chuỗi tín hiệu phức tạp.
@@ -39,7 +59,7 @@ Về mặt trực quan, C-LSTM có thể được xem như một pipeline hai t�
 
 Ngoài ra, C-LSTM còn có nhiều biến thể khác nhau tùy theo cách kết hợp hai thành phần. Một số nghiên cứu sử dụng CNN sâu hơn để trích xuất đặc trưng phức tạp hơn trước khi đưa vào LSTM, trong khi các hướng khác tích hợp LSTM vào giữa các lớp CNN hoặc sử dụng attention mechanism để tăng khả năng tập trung vào các phần quan trọng của chuỗi. Những biến thể này cho phép mở rộng khả năng biểu diễn của mô hình, đồng thời thích nghi tốt hơn với các loại dữ liệu và yêu cầu bài toán khác nhau.
 
-\subsubsection{Kỹ thuật tối ưu siêu tham số (Hyperparameter Optimization -- HPO)}
+\subsection{Kỹ thuật tối ưu siêu tham số (Hyperparameter Optimization -- HPO)}
 Trong quá trình xây dựng và huấn luyện mô hình học sâu, các siêu tham số (hyperparameters) như số lớp, số lượng đơn vị ẩn, kích thước kernel, learning rate hoặc batch size đóng vai trò quan trọng trong việc quyết định hiệu năng của mô hình. Khác với các tham số được học trong quá trình huấn luyện, siêu tham số cần được xác định trước và thường không có cách lựa chọn tối ưu một cách trực tiếp. Do đó, kỹ thuật tối ưu siêu tham số (Hyperparameter Optimization – HPO) được sử dụng nhằm tìm kiếm cấu hình siêu tham số tốt nhất trong một không gian tìm kiếm xác định, giúp cải thiện độ chính xác và hiệu quả của mô hình.
 
 Trong phạm vi đề tài, HPO không chỉ nhằm tối ưu hiệu năng dự đoán mà còn phải cân nhắc các ràng buộc về tài nguyên như kích thước mô hình, độ trễ suy luận và mức sử dụng bộ nhớ. Điều này đặc biệt quan trọng khi triển khai mô hình trên các thiết bị nhúng như ESP32-S3, nơi tài nguyên phần cứng bị giới hạn nghiêm ngặt. Do đó, việc lựa chọn phương pháp HPO hiệu quả về cả chất lượng và chi phí tính toán là một yếu tố then chốt.
@@ -54,18 +74,25 @@ Trong nghiên cứu này, hai phương pháp trên được áp dụng để t�
 
 Việc kết hợp hai phương pháp này cho phép tận dụng ưu điểm của cả hai hướng tiếp cận: khả năng tìm kiếm rộng và tiết kiệm tài nguyên của Hyperband, cùng với khả năng tối ưu tinh vi và hội tụ nhanh của Bayesian Optimization. Điều này góp phần xây dựng một mô hình C-LSTM không chỉ đạt độ chính xác cao mà còn phù hợp với các ràng buộc triển khai trên thiết bị nhúng.
 
-\subsubsection{Kỹ thuật nén mô hình học máy (model compression)}
+\subsection{Kỹ thuật nén mô hình học máy (model compression)}
 Kỹ thuật nén mô hình học máy (model compression) là tập hợp các phương pháp nhằm giảm kích thước, chi phí tính toán và mức tiêu thụ tài nguyên của mô hình học sâu, trong khi vẫn duy trì hiệu năng ở mức chấp nhận được. Các mô hình học sâu hiện đại thường có số lượng tham số lớn và yêu cầu tài nguyên tính toán cao, điều này gây khó khăn khi triển khai trên các thiết bị hạn chế như vi điều khiển hoặc các hệ thống nhúng. Do đó, nén mô hình đóng vai trò quan trọng trong việc thu nhỏ mô hình để phù hợp với các ràng buộc về bộ nhớ, năng lượng và độ trễ.
 
 Về nguyên lý, các kỹ thuật nén mô hình hoạt động bằng cách loại bỏ hoặc tái biểu diễn các thông tin dư thừa trong mô hình. Một trong những hướng tiếp cận phổ biến là giảm số lượng tham số hiệu dụng thông qua các phương pháp như pruning (cắt tỉa), trong đó các trọng số có giá trị nhỏ hoặc ít đóng góp vào kết quả được loại bỏ, giúp giảm độ phức tạp của mạng. Bên cạnh đó, các phương pháp như quantization (lượng tử hóa) chuyển đổi các tham số từ biểu diễn dấu chấm động sang dạng số nguyên có độ chính xác thấp hơn, từ đó giảm kích thước lưu trữ và tăng hiệu quả tính toán trên phần cứng. Một hướng khác là knowledge distillation (chưng cất tri thức), trong đó một mô hình nhỏ hơn (student) được huấn luyện để học lại hành vi của một mô hình lớn hơn (teacher), giúp giữ lại hiệu năng trong khi giảm đáng kể độ phức tạp.
 
 Ngoài ra, các kỹ thuật như low-rank factorization cũng được sử dụng để phân rã các ma trận trọng số lớn thành các ma trận nhỏ hơn, từ đó giảm số phép tính cần thiết trong quá trình suy luận. Một số phương pháp khác còn tập trung vào việc thiết kế lại kiến trúc mô hình theo hướng nhẹ hơn ngay từ đầu (model architecture optimization), chẳng hạn sử dụng các khối mạng hiệu quả hoặc giảm số lớp và số đơn vị ẩn.
 
-Các kỹ thuật nén mô hình có thể được áp dụng ở nhiều giai đoạn khác nhau, bao gồm trước khi huấn luyện (thiết kế mô hình nhẹ), trong quá trình huấn luyện Quantization-Aware Training, hoặc sau khi huấn luyện post-training optimization. Trong thực tế, các phương pháp này thường được kết hợp với nhau để đạt hiệu quả tối ưu, ví dụ kết hợp pruning và quantization nhằm đồng thời giảm kích thước mô hình và tăng tốc độ suy luận.
+Các kỹ thuật nén mô hình có thể được áp dụng ở nhiều giai đoạn khác nhau, bao gồm trước khi huấn luyện (thiết kế mô hình nhẹ), trong quá trình huấn luyện Quantization-Aware Training, hoặc sau khi huấn luyện post-training optimization \ref{fig:compression}. Trong thực tế, các phương pháp này thường được kết hợp với nhau để đạt hiệu quả tối ưu, ví dụ kết hợp pruning và quantization nhằm đồng thời giảm kích thước mô hình và tăng tốc độ suy luận.
+
+\begin{figure}[h!]
+\centering{\includegraphics[width=1\textwidth]{../img/compression.png}}
+    \vspace*{1mm}
+    \caption{Sự khác nhau giữa phương pháp nén mô hình QAT và PTQ.}
+    \label{fig:compression}
+\end{figure}
 
 Nhìn chung, nén mô hình không chỉ đơn thuần là giảm kích thước mà còn là quá trình tối ưu toàn diện nhằm cân bằng giữa hiệu năng và tài nguyên. Điều này đặc biệt quan trọng trong bối cảnh triển khai AI trên các thiết bị hạn chế, nơi yêu cầu về bộ nhớ, năng lượng và thời gian phản hồi đều rất nghiêm ngặt.
 
-\subsubsection{Quantization Aware Training}
+\subsection{Quantization Aware Training}
 Tuy nhiên, việc áp dụng lượng tử hóa sau khi huấn luyện (post-training quantization) thường dẫn đến suy giảm độ chính xác, đặc biệt đối với các mô hình có cấu trúc phức tạp hoặc dữ liệu nhạy cảm với sai số. Để khắc phục hạn chế này, các nghiên cứu đã đề xuất tích hợp quá trình lượng tử hóa trực tiếp vào quá trình huấn luyện, hình thành nên kỹ thuật Quantization-Aware Training (QAT).
 
 Quantization-Aware Training (QAT) là một kỹ thuật tối ưu hóa mô hình trong học máy, trong đó quá trình lượng tử hóa (quantization) được tích hợp trực tiếp vào giai đoạn huấn luyện nhằm giúp mô hình thích nghi với sai số lượng tử hóa. Trong các mô hình học sâu truyền thống, tham số và phép toán thường được biểu diễn dưới dạng số thực dấu chấm động (float32), tuy nhiên khi triển khai trên các thiết bị hạn chế tài nguyên, các giá trị này thường được chuyển sang dạng số nguyên có độ chính xác thấp hơn như int8 để giảm kích thước mô hình và tăng tốc độ suy luận. Việc chuyển đổi này, nếu thực hiện sau khi huấn luyện (post-training quantization), có thể gây suy giảm độ chính xác đáng kể do mô hình không được tối ưu để xử lý sai số do lượng tử hóa.
@@ -78,7 +105,7 @@ So với các phương pháp lượng tử hóa sau huấn luyện, QAT thườn
 
 Quantization-Aware Training là một phương pháp hiệu quả để thu hẹp khoảng cách giữa mô hình huấn luyện và mô hình triển khai, cho phép duy trì độ chính xác cao ngay cả khi sử dụng biểu diễn số có độ chính xác thấp trên các thiết bị nhúng.
 
-\subsubsection{Tập dữ liệu Human Acitiity Recognition}
+\subsection{Tập dữ liệu Human Acitivity Recognition}
 Trong lĩnh vực nhận diện hoạt động của con người (Human Activity Recognition – HAR), các tập dữ liệu đóng vai trò quan trọng trong việc huấn luyện và đánh giá các mô hình học máy, đặc biệt đối với các bài toán xử lý dữ liệu chuỗi thời gian từ cảm biến. Các tập dữ liệu HAR thường được thu thập từ các cảm biến quán tính như gia tốc kế (accelerometer) và con quay hồi chuyển (gyroscope), được gắn trên cơ thể người dùng hoặc tích hợp trong các thiết bị di động. Dữ liệu thu được phản ánh các hoạt động hoặc chuyển động của con người dưới dạng chuỗi thời gian đa chiều, trong đó mỗi mẫu dữ liệu bao gồm nhiều kênh tín hiệu tương ứng với các trục đo khác nhau (ví dụ: trục x, y, z).
 
 Một đặc điểm quan trọng của dữ liệu HAR là tính tuần tự và phụ thuộc theo thời gian, do đó các mẫu dữ liệu thường được chia thành các cửa sổ thời gian (sliding window) với độ dài cố định để phục vụ cho việc huấn luyện mô hình. Mỗi cửa sổ này được gán một nhãn tương ứng với hoạt động mà người dùng thực hiện, chẳng hạn như đi bộ, chạy, ngồi hoặc đứng. Nhờ cấu trúc này, dữ liệu HAR rất phù hợp với các mô hình học sâu xử lý chuỗi như CNN, LSTM hoặc các kiến trúc kết hợp như C-LSTM.
@@ -87,7 +114,7 @@ Trong các nghiên cứu hiện nay, nhiều bộ dữ liệu HAR công khai đ�
 
 Trong phạm vi đề tài, các tập dữ liệu HAR được sử dụng như một nền tảng chuẩn để huấn luyện và đánh giá mô hình trước khi triển khai trên hệ thống thực tế. Mặc dù bài toán mục tiêu là nhận diện ngôn ngữ ký hiệu, dữ liệu HAR vẫn có giá trị tham chiếu cao do có nhiều điểm tương đồng về bản chất chuỗi thời gian và đặc trưng chuyển động. Điều này cho phép kiểm chứng khả năng học và tổng quát hóa của mô hình trong việc xử lý dữ liệu cảm biến, trước khi áp dụng vào các kịch bản cụ thể hơn như nhận diện cử chỉ tay trong ngôn ngữ ký hiệu.
 
-\subsubsection{Vi điều khiển ESP32S3}
+\subsection{Vi điều khiển ESP32S3}
 Việc triển khai các mô hình học máy trên thiết bị nhúng đòi hỏi một nền tảng phần cứng phù hợp, có khả năng cân bằng giữa hiệu năng tính toán, mức tiêu thụ năng lượng và tài nguyên bộ nhớ. Trong bối cảnh này, vi điều khiển ESP32-S3 là một lựa chọn tiêu biểu cho các ứng dụng TinyML nhờ được thiết kế tối ưu cho các tác vụ xử lý tín hiệu và trí tuệ nhân tạo ở mức biên. ESP32-S3 được phát triển bởi Espressif Systems, tích hợp bộ xử lý lõi kép dựa trên kiến trúc Xtensa LX7 với khả năng hỗ trợ các phép toán vector và tăng tốc các phép toán số học, đặc biệt phù hợp cho các mô hình học máy đã được tối ưu.
 
 Về mặt kiến trúc, ESP32-S3 cung cấp bộ nhớ SRAM trong chip cùng với khả năng mở rộng bộ nhớ ngoài thông qua PSRAM, cho phép lưu trữ cả mô hình và các tensor trung gian trong quá trình suy luận. Ngoài ra, chip còn hỗ trợ các tập lệnh tăng tốc (instruction set extensions) cho các phép toán ma trận và tích chập, giúp cải thiện hiệu năng khi thực thi các mô hình CNN hoặc các mô hình lai như C-LSTM. Hệ thống cũng tích hợp nhiều ngoại vi như SPI, I2C, UART và ADC, tạo điều kiện thuận lợi cho việc thu thập dữ liệu từ các cảm biến như IMU hoặc flex sensor trong các ứng dụng nhận diện ngôn ngữ ký hiệu.
@@ -98,7 +125,7 @@ Một đặc điểm quan trọng của ESP32-S3 là khả năng hoạt động 
 
 Trong phạm vi đề tài, ESP32-S3 đóng vai trò là nền tảng phần cứng để triển khai và kiểm chứng hiệu quả của mô hình C-LSTM đã được tối ưu. Việc lựa chọn nền tảng này cho phép đánh giá một cách thực tế khả năng áp dụng các kỹ thuật nén mô hình và TinyML trong các hệ thống nhúng, đặc biệt trong các ứng dụng nhận diện ngôn ngữ ký hiệu dựa trên dữ liệu cảm biến.
 
-\subsubsection{Thư viện Tensorflow Lite for Microcontroller}
+\subsection{Thư viện Tensorflow Lite for Microcontroller}
 TensorFlow Lite Micro (TFLite Micro) là một thư viện mã nguồn mở được phát triển bởi Google, nhằm hỗ trợ triển khai các mô hình học máy trên các thiết bị có tài nguyên cực kỳ hạn chế như vi điều khiển (MCU). Khác với TensorFlow Lite dành cho thiết bị di động, TFLite Micro được thiết kế tối giản để hoạt động trong môi trường không có hệ điều hành (bare-metal) hoặc hệ thống nhúng thời gian thực, với dung lượng bộ nhớ rất nhỏ và không phụ thuộc vào các thư viện hệ thống phức tạp.
 
 Về mặt kiến trúc, TFLite Micro sử dụng một runtime tĩnh (static runtime), trong đó toàn bộ bộ nhớ cần thiết cho mô hình được cấp phát trước trong một vùng nhớ liên tục gọi là tensor arena. Điều này cho phép kiểm soát chặt chẽ việc sử dụng bộ nhớ và tránh các chi phí phát sinh từ cấp phát động (dynamic memory allocation), vốn không phù hợp với các hệ thống nhúng. Mô hình học máy sau khi được huấn luyện sẽ được chuyển đổi sang định dạng FlatBuffer (.tflite) và nhúng trực tiếp vào firmware của thiết bị dưới dạng mảng byte.

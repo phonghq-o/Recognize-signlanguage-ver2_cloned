@@ -43,10 +43,9 @@ Ngoài ra, các thành phần như dropout và batch normalization cũng có th�
 
 Như vậy, mô hình được đề xuất là một biến thể của kiến trúc CNN-LSTM, được điều chỉnh từ các nghiên cứu trước nhằm phù hợp với bài toán phân loại dữ liệu chuỗi thời gian trong tập HAR, đồng thời tạo nền tảng cho việc áp dụng các kỹ thuật tối ưu và nén mô hình trong các bước tiếp theo của đề tài.
 
-\section{Pipeline}
-Data -> Training -> Optimization -> Deployment
+\section{Quy trình triển khai và tối ưu mô hình lên hệ thống}
 
-Pipeline của hệ thống được xây dựng như một chuỗi các bước xử lý liên tiếp, nhằm chuyển đổi dữ liệu đầu vào thành mô hình học máy đã được tối ưu, sẵn sàng cho việc triển khai. Toàn bộ pipeline được thiết kế theo hướng mô-đun hóa, bao gồm các giai đoạn chính: tiền xử lý dữ liệu, xây dựng mô hình, tối ưu siêu tham số, nén mô hình và đánh giá hiệu năng.
+Quy trình của hệ thống được xây dựng như một chuỗi các bước xử lý liên tiếp, nhằm chuyển đổi dữ liệu đầu vào thành mô hình học máy đã được tối ưu, sẵn sàng cho việc triển khai. Toàn bộ pipeline được thiết kế theo hướng mô-đun hóa, bao gồm các giai đoạn chính: tiền xử lý dữ liệu, xây dựng mô hình, tối ưu siêu tham số, nén mô hình và đánh giá hiệu năng.
 
 Ở giai đoạn đầu, dữ liệu từ tập HAR được đưa vào hệ thống và trải qua bước tiền xử lý. Quá trình này bao gồm chuẩn hóa dữ liệu nhằm đưa các giá trị về cùng một thang đo, phân đoạn chuỗi thời gian thành các cửa sổ có độ dài cố định (sliding window), và tổ chức lại dữ liệu thành định dạng phù hợp với đầu vào của mô hình. Bước này đóng vai trò quan trọng trong việc đảm bảo tính ổn định và khả năng học của mô hình trong các giai đoạn tiếp theo.
 
@@ -60,7 +59,7 @@ Cuối cùng, các mô hình sau khi tối ưu được đánh giá dựa trên 
 
 Tổng thể, pipeline được thiết kế như một quy trình khép kín từ dữ liệu đầu vào đến mô hình tối ưu, cho phép đánh giá và cải tiến mô hình một cách có hệ thống. Việc sử dụng dataset HAR trong pipeline giúp đảm bảo tính khách quan và khả năng so sánh, đồng thời tạo nền tảng vững chắc cho việc chuyển giao mô hình sang các ứng dụng thực tế trong các giai đoạn tiếp theo của đề tài.
 
-\section{QAT áp dụng như thế nào}
+\section{Áp dụng Quantization-Aware Training trên mô hình C-LSTM}
 Trong quá trình tối ưu mô hình cho mục tiêu triển khai trên vi điều khiển ESP32-S3, kỹ thuật Quantization-Aware Training (QAT) được áp dụng kết hợp chặt chẽ với việc khai thác các đặc tính phần cứng của thiết bị nhằm đạt hiệu năng suy luận tối ưu. Cụ thể, trong cấu hình của đề tài, QAT được sử dụng theo hướng lượng tử hóa các trọng số của mô hình (weights) về dạng số nguyên, trong khi các giá trị kích hoạt (activations) vẫn được giữ ở dạng số thực (float32). Cách tiếp cận này giúp giảm đáng kể kích thước mô hình và chi phí truy cập bộ nhớ, đồng thời hạn chế sai số tích lũy trong quá trình lan truyền tín hiệu qua các lớp.
 
 Việc chỉ lượng tử hóa trọng số đặc biệt phù hợp với kiến trúc phần cứng của ESP32-S3, vốn được trang bị cả FPU (Floating Point Unit) và các tập lệnh SIMD (Single Instruction Multiple Data). Các trọng số sau khi được lượng tử hóa về dạng int8 có thể được xử lý hiệu quả thông qua các phép toán SIMD, cho phép thực hiện đồng thời nhiều phép nhân–cộng trong một chu kỳ lệnh, từ đó tăng tốc đáng kể các phép toán trong các lớp CNN và fully connected. Đồng thời, việc giữ activations ở dạng float32 cho phép tận dụng FPU để thực hiện các phép toán phi tuyến và lan truyền tín hiệu với độ chính xác cao, đặc biệt quan trọng đối với các thành phần nhạy cảm như LSTM.
