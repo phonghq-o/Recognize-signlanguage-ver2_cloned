@@ -1,0 +1,157 @@
+\documentclass{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+
+% Cấu hình màu sắc chuyên nghiệp (Navy & Gold)
+\definecolor{NavyBlue}{RGB}{0,51,102}
+\definecolor{Gold}{RGB}{212,175,55}
+\definecolor{Charcoal}{RGB}{51,51,51}
+
+\setbeamercolor{palette primary}{bg=NavyBlue,fg=white}
+\setbeamercolor{palette secondary}{bg=NavyBlue!80,fg=white}
+\setbeamercolor{palette tertiary}{bg=NavyBlue!60,fg=white}
+\setbeamercolor{structure}{fg=NavyBlue}
+\setbeamercolor{titlelike}{parent=palette primary}
+\setbeamercolor{normal text}{fg=Charcoal}
+
+% Cấu hình thông tin bài báo cáo
+\title[Thiết kế và tối ưu mô hình học máy ứng dụng trong nhận diện ngôn ngữ ký hiệu]{Thiết kế và tối ưu mô hình học máy ứng dụng trong nhận diện ngôn ngữ ký hiệu}
+\subtitle{Báo cáo luận văn thạc sĩ}
+\author[Học viên nghiên cứu]{Võ Minh Chánh \\ \small Giảng viên hướng dẫn: TS. Lê Trọng Nhân}
+\institute[Đại Học Quốc Gia - Trường đại học Bách Khoa TP.HCM]{Chuyên ngành Khoa học máy tính}
+\date{\today}
+
+\begin{document}
+
+% Slide tiêu đề
+\frame{\titlepage}
+
+% Slide mục lục
+\begin{frame}{Nội dung báo cáo}
+    \tableofcontents
+\end{frame}
+
+\section{Đặt Vấn Đề \& Mục Tiêu}
+\begin{frame}{1. Đặt Vấn Đề \& Mục Tiêu}
+    \begin{block}{Rào cản giao tiếp của người khiếm thính}
+        Cộng đồng người khiếm thính gặp nhiều khó khăn khi hòa nhập. Các giải pháp nhận diện dựa trên thị giác máy tính thường bị hạn chế nghiêm trọng bởi điều kiện ánh sáng, góc khuất và vật cản vật lý. Điều này dẫn đến việc giao tiếp hàng ngày không thật sự thoải mái cho người khiếm thính.
+        Một use case điển hình là khi người khiếm thính muốn giao tiếp với người không biết ngôn ngữ ký hiệu, hoặc trong môi trường công cộng, nơi mà việc đặt một camera để nhận diện cử chỉ là không khả thi. Do đó, việc phát triển một giải pháp nhận diện ngôn ngữ ký hiệu dựa trên cảm biến cơ học đeo được là một hướng đi tiềm năng để giải quyết vấn đề này.
+    \end{block}
+    \pause
+    \begin{block}{Giải pháp tích hợp mô hình học máy vào thiết bị đeo tay để nhận diện ngôn ngữ ký hiệu}
+         Mục tiêu của nghiên cứu này là thiết kế một hệ thống nhận diện ngôn ngữ ký hiệu dựa trên cảm biến cơ học đeo được, sử dụng các thuật toán học máy để phân loại chính xác các cử chỉ thành ngôn ngữ tự nhiên. Hệ thống sẽ bao gồm:
+         \begin{itemize}
+             \item Thiết kế phần cứng nhỏ gọn, dễ sử dụng, có khả năng thu thập dữ liệu chính xác về chuyển động của tay và ngón tay.
+             \item Phát triển thuật toán học máy tối ưu để xử lý dữ liệu thời gian thực và đạt được độ chính xác cao trong việc nhận diện các cử chỉ phức tạp.
+             \item Đánh giá hiệu suất của hệ thống thông qua các thử nghiệm thực tế với người dùng.
+         \end{itemize}
+    \end{block}
+\end{frame}
+
+\section{Kiến Trúc Phần Cứng \& Thu Thập Dữ Liệu}
+\begin{frame}{2. Hệ Thống Phần Cứng \& Thu Thập Dữ Liệu}
+    \begin{columns}
+        \begin{column}{0.5\textwidth}
+            \textbf{Cấu hình cảm biến:}
+            \begin{itemize}
+                \item \textbf{05 Cảm biến Flex} bố trí dọc theo 5 ngón tay. Trở kháng thay đổi theo góc gập, tính toán qua mạch phân áp:
+                \begin{equation*}
+                    V_{out} = V_{in} \times \frac{R_{flex}}{R_{flex} + R_{fixed}}
+                \end{equation*}
+                \item \textbf{01 MPU6050 (IMU)} đặt tại mu bàn tay để lấy 6 trục dữ liệu tự do ($a_x, a_y, a_z, g_x, g_y, g_z$).
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \begin{block}{Tần số lấy mẫu (Sampling Rate)}
+                Tín hiệu tương tự được bộ ADC của vi điều khiển số hóa liên tục với tần số \textbf{50 Hz}. Đây là tốc độ tối ưu để ghi nhận toàn bộ quán tính chuyển động của tay mà không gây quá tải tài nguyên tính toán.
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\section{Tiền Xử Lý Tín Hiệu}
+\begin{frame}{3. Tiền Xử Lý \& Bộ Lọc Kalman}
+    Dữ liệu thô từ cảm biến cơ học luôn chứa nhiễu do hiện tượng rung tay sinh học hoặc nhiễu điện từ. Chúng tôi áp dụng \textbf{Bộ lọc Kalman} để ước lượng trạng thái thực:
+    \begin{block}{Thuật toán cập nhật Kalman}
+        \begin{equation*}
+            \hat{x}_{k|k} = \hat{x}_{k|k-1} + K_k (z_k - H \hat{x}_{k|k-1})
+        \end{equation*}
+        Trong đó:
+        \begin{itemize}
+            \item $\hat{x}_{k|k}$: Ước lượng trạng thái tối ưu tại thời điểm $k$.
+            \item $K_k$: Hệ số tăng Kalman (Kalman Gain) điều chỉnh trọng số giữa mô hình lý thuyết và giá trị thực tế.
+            \item $z_k$: Phép đo thô nhận được từ cảm biến.
+        \end{itemize}
+    \end{block}
+    Sau khi lọc nhiễu, dữ liệu được chuẩn hóa tuyến tính về đoạn $[0, 1]$ nhằm tăng tốc độ hội tụ khi huấn luyện mạng neural.
+\end{frame}
+
+\section{Mô Hình Học Máy Đề Xuất}
+\begin{frame}{4. Kiến Trúc Mô Hình Học Sâu Hybrid (Conv1D + Bi-LSTM)}
+    Do dữ liệu thu được mang cả đặc trưng hình học đồng thời (không gian) và đặc trưng chuỗi (thời gian), mạng lai được thiết kế gồm:
+    \vspace{0.2cm}
+    \begin{itemize}
+        \item \textbf{Input Layer:} Nhận vector đặc trưng kích thước $(Batch\_size, Time\_steps, 11)$.
+        \item \textbf{Mạng Conv1D:} Quét cục bộ để trích xuất mối quan hệ không gian giữa vị trí các ngón tay và hướng bàn tay.
+        \item \textbf{Mạng Bi-LSTM (Mạng LSTM hai chiều):} Ghi nhớ các phụ thuộc ngữ cảnh dài hạn theo cả chiều xuôi và ngược của dòng thời gian cử chỉ cử động.
+        \item \textbf{Dense \& Softmax Layer:} Chuyển đổi trạng thái ẩn cuối cùng thành phân phối xác suất của 26 chữ cái ký hiệu.
+    \end{itemize}
+\end{frame}
+
+\section{Kết Quả Thực Nghiệm}
+\begin{frame}{5. Kết Quả Thực Nghiệm \& Đánh Giá}
+    Thử nghiệm trên tập dữ liệu chuẩn ngôn ngữ ký hiệu Mỹ (ASL) với 5.000 mẫu:
+    \vspace{0.2cm}
+    \begin{table}
+        \centering
+        \small
+        \begin{tabular}{lccc}
+            \toprule
+            \textbf{Mô hình phân loại} & \textbf{Accuracy} & \textbf{F1-Score} & \textbf{Độ trễ (ms)} \\
+            \midrule
+            Random Forest & 88.5\% & 0.87 & $\sim$5 \\
+            SVM (RBF Kernel) & 91.2\% & 0.90 & $\sim$12 \\
+            Simple RNN & 93.8\% & 0.92 & $\sim$25 \\
+            \textbf{Mạng lai Conv1D + BiLSTM} & \textbf{97.4\%} & \textbf{0.97} & \textbf{$\sim$35} \\
+            \bottomrule
+        \end{tabular}
+        \caption{Bảng so sánh hiệu năng của các thuật toán}
+    \end{table}
+    \begin{block}{Nhận xét}
+        Mô hình đề xuất cho độ chính xác vượt trội ($97.4\%$). Độ trễ phản hồi khoảng $35$ms hoàn toàn đáp ứng tốt tiêu chuẩn tương tác thời gian thực (Real-time) của con người.
+    \end{block}
+\end{frame}
+
+\section{Kết Luận \& Hướng Phát Triển}
+\begin{frame}{6. Kết Luận \& Hướng Phát Triển}
+    \begin{itemize}
+        \item \textbf{Kết luận:}
+        \begin{itemize}
+            \item Thử nghiệm thành công giải pháp phần cứng đeo được nhỏ gọn, chi phí thấp, miễn nhiễm với nhiễu môi trường ánh sáng.
+            \item Thuật toán tối ưu hóa tốt chuỗi thời gian, đảm bảo độ chính xác cực cao khi phân tách cử chỉ động phức tạp.
+        \end{itemize}
+        \vspace{0.3cm}
+        \item \textbf{Hướng phát triển tương lai:}
+        \begin{itemize}
+            \item Mở rộng bộ từ điển ký hiệu sang các cụm từ ngữ cảnh dài trong đời sống hằng ngày.
+            \item Ứng dụng kỹ thuật lượng tử hóa mô hình (Model Quantization) để triển khai trực tiếp dạng \textbf{Edge AI} ngay trên vi điều khiển nhúng (như STM32, ESP32) mà không cần máy tính ngoại vi.
+        \end{itemize}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \begin{center}
+        \Huge \textcolor{NavyBlue}{\textbf{XIN TRÂN TRỌNG CẢM ƠN!}}
+        \vspace{0.8cm}
+        \large \\ Kính mong nhận được sự đóng góp từ Hội đồng và các bạn.
+        \vspace{0.6cm}
+        \small \\ \textbf{Liên hệ:} researcher@university.edu.vn \\ \textbf{Phòng Thí Nghiệm:} Lab-Robotics \& Embedded Systems
+    \end{center}
+\end{frame}
+
+\end{document}
