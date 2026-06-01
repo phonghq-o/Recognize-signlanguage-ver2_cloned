@@ -1,4 +1,4 @@
-\documentclass{beamer}
+\documentclass[8pt]{beamer}
 \usepackage[utf8]{inputenc}
 \usepackage[vietnamese]{babel}
 \usepackage{amsfonts}
@@ -20,7 +20,9 @@
 \setbeamercolor{normal text}{fg=Charcoal}
 
 % Cấu hình thông tin bài báo cáo
-\title[Thiết kế và tối ưu mô hình học máy ứng dụng trong nhận diện ngôn ngữ ký hiệu]{Thiết kế và tối ưu mô hình học máy ứng dụng trong nhận diện ngôn ngữ ký hiệu}
+\title[Tối ưu hóa mô hình C-LSTM cho vi điều khiển và ứng dụng trên
+găng tay thông minh nhận diện ngôn ngữ ký hiệu]{Tối ưu hóa mô hình C-LSTM cho vi điều khiển và ứng dụng trên
+găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \subtitle{Báo cáo luận văn thạc sĩ}
 \author[Học viên nghiên cứu]{Võ Minh Chánh \\ \small Giảng viên hướng dẫn: TS. Lê Trọng Nhân}
 \institute[Đại Học Quốc Gia - Trường đại học Bách Khoa TP.HCM]{Chuyên ngành Khoa học máy tính}
@@ -33,63 +35,189 @@
 
 % Slide mục lục
 \begin{frame}{Nội dung báo cáo}
-    \tableofcontents
+\tableofcontents
 \end{frame}
 
 \section{Đặt Vấn Đề \& Mục Tiêu}
 \begin{frame}{1. Đặt Vấn Đề \& Mục Tiêu}
-    \begin{block}{Rào cản giao tiếp của người khiếm thính}
-        Cộng đồng người khiếm thính gặp nhiều khó khăn khi hòa nhập. Các giải pháp nhận diện dựa trên thị giác máy tính thường bị hạn chế nghiêm trọng bởi điều kiện ánh sáng, góc khuất và vật cản vật lý. Điều này dẫn đến việc giao tiếp hàng ngày không thật sự thoải mái cho người khiếm thính.
-        Một use case điển hình là khi người khiếm thính muốn giao tiếp với người không biết ngôn ngữ ký hiệu, hoặc trong môi trường công cộng, nơi mà việc đặt một camera để nhận diện cử chỉ là không khả thi. Do đó, việc phát triển một giải pháp nhận diện ngôn ngữ ký hiệu dựa trên cảm biến cơ học đeo được là một hướng đi tiềm năng để giải quyết vấn đề này.
+    \begin{block}{Đặt vấn đề về mặt nghiên cứu}
+     Hiện nay tiềm năng phần cứng chưa được khai thác triệt để, các dòng vi điều khiển thế hệ mới như ESP32-S3 sở hữu khả năng xử lý tính toán tốt, nhưng các nghiên cứu thiết kế và tối ưu hóa mô hình học máy hạng nhẹ chuyên biệt cho nền tảng này vẫn còn rất hạn chế. Sự suy giảm độ chính xác khi đưa các mô hình học máy từ môi trường máy tính lý tưởng xuống các vi điều khiển bị giới hạn về bộ nhớ mô hình bắt buộc phải trải qua quá trình nén hoặc lượng tử hóa. Quá trình này thường dẫn đến việc đánh mất các đặc trưng quan trọng, khiến độ chính xác của mô hình giảm sút nghiêm trọng so với lý thuyết, làm mất đi tính khả thi khi áp dụng vào thực tế.
     \end{block}
-    \pause
-    \begin{block}{Giải pháp tích hợp mô hình học máy vào thiết bị đeo tay để nhận diện ngôn ngữ ký hiệu}
-         Mục tiêu của nghiên cứu này là thiết kế một hệ thống nhận diện ngôn ngữ ký hiệu dựa trên cảm biến cơ học đeo được, sử dụng các thuật toán học máy để phân loại chính xác các cử chỉ thành ngôn ngữ tự nhiên. Hệ thống sẽ bao gồm:
-         \begin{itemize}
-             \item Thiết kế phần cứng nhỏ gọn, dễ sử dụng, có khả năng thu thập dữ liệu chính xác về chuyển động của tay và ngón tay.
-             \item Phát triển thuật toán học máy tối ưu để xử lý dữ liệu thời gian thực và đạt được độ chính xác cao trong việc nhận diện các cử chỉ phức tạp.
-             \item Đánh giá hiệu suất của hệ thống thông qua các thử nghiệm thực tế với người dùng.
-         \end{itemize}
+    % \pause
+    \begin{block}{Đặt vấn đề về mặt ứng dụng thực tiễn}
+    Cộng đồng người khiếm thính gặp nhiều khó khăn khi hòa nhập. Các giải pháp nhận diện dựa trên thị giác máy tính thường bị hạn chế nghiêm trọng bởi điều kiện ánh sáng, góc khuất và vật cản vật lý. Điều này dẫn đến việc giao tiếp hàng ngày không thật sự thoải mái cho người khiếm thính. Một use case điển hình là khi người khiếm thính muốn giao tiếp với người không biết ngôn ngữ ký hiệu, hoặc trong môi trường công cộng, nơi mà việc đặt một camera để nhận diện cử chỉ là không khả thi. Do đó, việc phát triển một giải pháp nhận diện ngôn ngữ ký hiệu dựa trên cảm biến cơ học đeo được là một hướng đi tiềm năng để giải quyết vấn đề này.
+    \end{block}
+\end{frame}
+\begin{frame}{1. Đặt Vấn Đề \& Mục Tiêu}
+    \begin{block}{Mục tiêu nghiên cứu}
+        Dựa trên đặc tính của mô hình C-LSTM và tín hiệu đầu vào dạng timeseries của dữ liệu cảm biến, thiết kế một quy trình tối ưu hóa mô hình học máy C-LSTM có thể hoạt động trên ESP32-S3, mà vẫn duy trì độ chính xác cao nhất có thể. 
+    \end{block}
+    % \pause
+    \begin{block}{Mục tiêu ứng dụng thực tiễn}
+        Phát triển một găng tay thông minh sử dụng các cảm biến uống cong và IMU để thu thập dữ liệu chuyển động của tay, sau đó áp dụng mô hình C-LSTM đã được nghiên cứu để nhận diện chính xác các ký hiệu ngôn ngữ trong thời gian thực, nhằm mục đích mở rộng giao tiếp của người khiếm thính với cộng đồng xung quanh.
     \end{block}
 \end{frame}
 
-\section{Kiến Trúc Phần Cứng \& Thu Thập Dữ Liệu}
-\begin{frame}{2. Hệ Thống Phần Cứng \& Thu Thập Dữ Liệu}
-    \begin{columns}
-        \begin{column}{0.5\textwidth}
-            \textbf{Cấu hình cảm biến:}
-            \begin{itemize}
-                \item \textbf{05 Cảm biến Flex} bố trí dọc theo 5 ngón tay. Trở kháng thay đổi theo góc gập, tính toán qua mạch phân áp:
-                \begin{equation*}
-                    V_{out} = V_{in} \times \frac{R_{flex}}{R_{flex} + R_{fixed}}
-                \end{equation*}
-                \item \textbf{01 MPU6050 (IMU)} đặt tại mu bàn tay để lấy 6 trục dữ liệu tự do ($a_x, a_y, a_z, g_x, g_y, g_z$).
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.5\textwidth}
-            \begin{block}{Tần số lấy mẫu (Sampling Rate)}
-                Tín hiệu tương tự được bộ ADC của vi điều khiển số hóa liên tục với tần số \textbf{50 Hz}. Đây là tốc độ tối ưu để ghi nhận toàn bộ quán tính chuyển động của tay mà không gây quá tải tài nguyên tính toán.
-            \end{block}
-        \end{column}
-    \end{columns}
-\end{frame}
-
-\section{Tiền Xử Lý Tín Hiệu}
-\begin{frame}{3. Tiền Xử Lý \& Bộ Lọc Kalman}
-    Dữ liệu thô từ cảm biến cơ học luôn chứa nhiễu do hiện tượng rung tay sinh học hoặc nhiễu điện từ. Chúng tôi áp dụng \textbf{Bộ lọc Kalman} để ước lượng trạng thái thực:
-    \begin{block}{Thuật toán cập nhật Kalman}
-        \begin{equation*}
-            \hat{x}_{k|k} = \hat{x}_{k|k-1} + K_k (z_k - H \hat{x}_{k|k-1})
-        \end{equation*}
-        Trong đó:
+\section{Thiết kế và tối ưu mô hình học máy nhẹ trên vi điều khiển}
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Thiết kế mô hình học máy đề xuất: Mạng lai Conv1D + LSTM}
+       Kiến trúc mô hình học máy sử dụng mạng lai Conv1D + LSTM được thiết kế để tận dụng cả đặc trưng không gian và thời gian của dữ liệu cảm biến. Mạng Conv1D giúp trích xuất các đặc trưng cục bộ từ chuỗi thời gian, trong khi LSTM ghi nhớ các phụ thuộc dài hạn giữa các bước thời gian, rất quan trọng đối với việc nhận diện cử chỉ động phức tạp.\\
+        \includegraphics[width=1\textwidth]{../img/model.png}
+    \end{block}
+    % \pause
+    \begin{block}{Tối ưu hóa mô hình}
         \begin{itemize}
-            \item $\hat{x}_{k|k}$: Ước lượng trạng thái tối ưu tại thời điểm $k$.
-            \item $K_k$: Hệ số tăng Kalman (Kalman Gain) điều chỉnh trọng số giữa mô hình lý thuyết và giá trị thực tế.
-            \item $z_k$: Phép đo thô nhận được từ cảm biến.
+            \item Sử dụng kỹ thuật Quantization Aware Training (QAT) 8 bit cho trọng số và 16 bit cho hàm activation để giảm kích thước mô hình. 
+            \item Áp dụng kỹ thuật điều chỉnh siêu tham số (Hyperparameter Optimization) bằng cách sử dụng Hyperband để tìm ra cấu hình tốt nhất cho số lượng lớp, số lượng đơn vị ẩn, tốc độ học.
+            \item Sử dụng kỹ thuật L2 penalty để giảm thiểu overfitting và tăng khả năng tổng quát hóa của mô hình.
+            \item Sử dụng Early Stopping để ngăn chặn việc huấn luyện quá mức và giảm thiểu thời gian huấn luyện.
+            \item Áp dụng weight balancing để xử lý vấn đề mất cân bằng lớp trong tập dữ liệu, đảm bảo rằng mô hình không bị thiên vị về các lớp phổ biến hơn.
         \end{itemize}
     \end{block}
-    Sau khi lọc nhiễu, dữ liệu được chuẩn hóa tuyến tính về đoạn $[0, 1]$ nhằm tăng tốc độ hội tụ khi huấn luyện mạng neural.
 \end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Thiết kế mô hình học máy đề xuất: Mạng lai C-LSTM}
+       Áp dụng mô hình này hoạt động trên bộ dữ liệu HAR để có được cái nhìn tổng quát hơn về hiệu năng của mô hình.
+       Dữ liệu HAR được chia thành 6 lớp hoạt động khác nhau (đi bộ, đi bộ lên cầu thang, đi bộ xuống cầu thang, ngồi, đứng, nằm).  Bộ dữ được chia tập huấn luyện, tập xác thực và tập kiểm thử theo tỷ lệ 55\%, 15\% và 30\%. Trong đó, tỉ lệ trên tập kiểm thử được chia sẵn từ bộ dữ liệu.
+       \begin{figure}
+       \includegraphics[width=0.45\textwidth]{../img/dataset.png}
+       \includegraphics[width=0.48\textwidth]{../img/dataset_url.png}
+       \caption{Bộ dữ liệu HAR được sử dụng để huấn luyện mô hình C-LSTM}
+       \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Kết quả sau huấn luyện trên bộ dữ liệu HAR với phương pháp Hyperband}
+        \begin{table}[htbp]
+        \caption{C-LSTM Model Test Accuracy and Number of Parameters}
+        \label{tab:clstm_accuracy}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|c|}
+        \hline
+        Configuration & Average Testing Accuracy & Standard Deviation & Parameters \\
+        \hline
+        16 CNN filters - 8 LSTM units  & 86.651\% & 4.118\% & 3,342 \\
+        16 CNN filters - 16 LSTM units & 89.576\% & 1.520\% & 4,902 \\
+        16 CNN filters - 32 LSTM units & 89.712\% & 0.910\% & 9,942 \\
+        16 CNN filters - 64 LSTM units & 90.261\% & 1.765\% & 27,702 \\
+        16 CNN filters - 96 LSTM units & 90.343\% & 1.106\% & 55,702 \\
+        \hline
+        \end{tabular}
+        \end{table}
+        Optimizer: Adam, Learning Rate: 0.0005, Batch Size: 1024, L2 Regularization: 0.0001, Epochs: 200, Early Stopping với patience là 30.
+    \end{block}
+\end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+
+    \begin{block}{Kết quả sau huấn luyện trên bộ dữ liệu HAR với mô hình QAT C-LSTM}
+        \begin{table}[htbp]
+        \caption{Kích thước mô hình C-LSTM gốc và sau khi tối ưu hóa bằng kỹ thuật QAT}
+        \label{tab:compression_results}
+        \centering
+        \begin{tabular}{|l|c|c|c|}
+        \hline
+        Configuration & Base Size (KB) & QAT Size (KB)  & Size Reduction \\
+        \hline
+        16 CNN filters - 8 LSTM units   & 199.7 & 241.0  & -20.7\% \\
+        16 CNN filters - 16 LSTM units   & 205.7 & 242.5  & -17.9\% \\
+        16 CNN filters - 32 LSTM units   & 218.9 & 247.7  & -13.1\% \\
+        16 CNN filters - 64 LSTM units   & 298.9 & 268.9  & 10.0\% \\
+        16 CNN filters - 96 LSTM units   & 404.2 & 293.1  & 27.5\% \\
+        \hline
+        \end{tabular}
+        \end{table}
+    \end{block}
+    
+    \begin{block}{Nhận xét}
+        Hiệu ứng lượng tử hóa hoạt động tốt trên các cấu hình có lượng LSTM lớn hơn, điều này được giải thích bởi chi phí lượng tử lớn hơn số lượng tham số của mô hình. Cụ thể, khi áp dụng kỹ thuật QAT, mô hình đã chèn thêm hai lớp quantized và dequantized.
+    \end{block}
+    
+\end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Nạp mô hình lên ESP32S3 và đánh giá hiệu năng suy luận}
+        \begin{figure}
+            \includegraphics[width=0.4\textwidth]{../img/install_pipeline.png}
+            \caption{Quy trình nạp mô hình C-LSTM đã được tối ưu hóa bằng kỹ thuật QAT lên ESP32S3}
+        \end{figure}
+    \end{block}
+    \begin{block}{Kết quả backtest và hiệu năng suy luận trên ESP32S3}
+        \begin{table}[htbp]
+        \caption{ESP32S3 Backtest and Inference performance}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|c|c|}
+        \hline
+        Cấu hình & Accuracy & Inference Time & Parameter & Model size (KB) \\
+        \hline
+        16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
+        16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
+        \hline
+        \end{tabular}
+        \end{table}
+        \footnotesize
+       Backtest trên tập kiểm thử, mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units đạt được độ chính xác là 93.48\% kết quả đạt được cao hơn so với mô hình C-LSTM gốc với độ chính xác là 90.34\%. Điều này được giải thích bởi việc áp dụng kỹ thuật QAT trên trọng số của mô hình đã giúp mô hình học được các đặc trưng quan trọng hơn, và góp phần loại bỏ các yếu tố gây nhiễu qua quá trình quantized và dequantized.
+    \end{block}
+\end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Thông tin thêm về hiệu năng của mô hình}
+        \begin{figure}
+                \includegraphics[width=0.5\textwidth]{../img/ori_C_LSTM_training_loss.png}
+                \includegraphics[width=0.25\textwidth]{../img/confubase_model.png}
+                \caption{Biểu đồ huấn luyện trên bộ dữ liệu HAR với mô hình C-LSTM gốc}
+                \includegraphics[width=0.5\textwidth]{../img/qat_C_LSTM_training_loss.png}
+                \includegraphics[width=0.25\textwidth]{../img/confuqat_model.png}
+                \caption{Biểu đồ huấn luyện trên bộ dữ liệu HAR với mô hình C-LSTM sau khi tối ưu hóa bằng QAT}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\section{Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+     \begin{block}{Thiết kế phần cứng găng tay thông minh}
+    Phần cứng găng tay thông minh được thiết kế với 2 vi điều khiển chính là ESP32S3 phiên bản AMOLED 1.8 và ESP32C6 kết hợp 5 cảm biến uống cong (flex sensors) đặt ở mỗi ngón tay để đo độ cong của các ngón và tận dụng cảm biến IMU trên ESP32S3 để đo gia tốc và góc quay của bàn tay. Dữ liệu các cảm biến uốn cong được tổng hợp ở ESP32C6 và gửi đến ESP32S3 qua giao thức UART. ESP32S3 sẽ kết hợp với dữ liệu từ cảm biến IMU để tạo thành một vector đặc trưng 11 chiều (5 chiều từ cảm biến uốn cong và 6 chiều từ cảm biến IMU) làm đầu vào cho mô hình C-LSTM đã được tối ưu hóa để nhận diện các ký hiệu ngôn ngữ.
+       \begin{figure}
+       \includegraphics[width=1\textwidth]{../img/hardware_schematic.png}
+    %    \includegraphics[width=0.48\textwidth]{../img/3D_printing.png}
+       \caption{Sơ đồ phần cứng và thiết kế 3D của găng tay }
+       \end{figure}
+       \end{block}
+\end{frame}
+
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+    \begin{block}{Lắp ráp và hoàn thiện găng tay thông minh}
+    \begin{figure}
+        \includegraphics[width=0.49\textwidth]{../img/hardware.png}
+        \includegraphics[width=0.5\textwidth]{../img/hardware_1.png}
+        \caption{Găng tay thông minh sau khi lắp ráp hoàn chỉnh}
+    \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+    \begin{block}{Luồng xử lý dữ liệu trên ESP32C6}
+    \begin{figure}
+        \includegraphics[width=0.7\textwidth]{../img/esp32c6_read_flexsensor.png}
+        % \includegraphics[width=0.5\textwidth]{../img/esp32s3_read_sensor.png}
+        \caption{Luồng xử lý dữ liệu trên ESP32C6}
+    \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+    \begin{block}{Luồng xử lý dữ liệu trên ESP32S3}
+    \begin{figure}
+        \includegraphics[width=0.7\textwidth]{../img/esp32s3_read_sensor.png}
+        \caption{Luồng xử lý dữ liệu trên ESP32S3}
+    \end{figure}
+    \end{block}
+\end{frame}
+
 
 \section{Mô Hình Học Máy Đề Xuất}
 \begin{frame}{4. Kiến Trúc Mô Hình Học Sâu Hybrid (Conv1D + Bi-LSTM)}

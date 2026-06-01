@@ -10,8 +10,8 @@
 \usepackage{array}
 \usepackage[table,xcdraw]{xcolor}
 \usepackage{xcolor}
-\usepackage[framemethod=tikz]{mdframed} % Thêm gói vẽ khung hỗ trợ ngắt trang tốt nhất
-
+\usepackage[framemethod=tikz]{mdframed}
+\usetikzlibrary{calc}
 \lstdefinestyle{mypython}{
     language=Python,
     basicstyle=\ttfamily\scriptsize,
@@ -26,12 +26,18 @@
 \graphicspath{{img/}{../img/}}
 \renewcommand{\lstlistingname}{Code}
 \begin{document}
-
-\subfile{00-outline}
+\subfile{title}
+\subfile{committment}
+\clearpage       
+\tableofcontents 
+\clearpage     
+% Design and Optimization of Machine Learning Models for Resource-Constrained Devices  
+\subfile{abstraction}
 \subfile{01-introduction}
 \subfile{02-background}
 \subfile{03-method}
 \subfile{04-experiments}
 \subfile{05-experiments-SLR}
-
+\subfile{06-conclusion}
+\subfile{07-acknowledgements}
 \end{document}
