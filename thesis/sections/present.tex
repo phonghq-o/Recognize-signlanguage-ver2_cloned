@@ -6,8 +6,9 @@
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{tikz}
+\usepackage{multimedia}
+\usepackage{hyperref}
 
-% Cấu hình màu sắc chuyên nghiệp (Navy & Gold)
 \definecolor{NavyBlue}{RGB}{0,51,102}
 \definecolor{Gold}{RGB}{212,175,55}
 \definecolor{Charcoal}{RGB}{51,51,51}
@@ -203,7 +204,6 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \begin{block}{Luồng xử lý dữ liệu trên ESP32C6}
     \begin{figure}
         \includegraphics[width=0.7\textwidth]{../img/esp32c6_read_flexsensor.png}
-        % \includegraphics[width=0.5\textwidth]{../img/esp32s3_read_sensor.png}
         \caption{Luồng xử lý dữ liệu trên ESP32C6}
     \end{figure}
     \end{block}
@@ -219,55 +219,151 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \end{frame}
 
 
-\section{Mô Hình Học Máy Đề Xuất}
-\begin{frame}{4. Kiến Trúc Mô Hình Học Sâu Hybrid (Conv1D + Bi-LSTM)}
-    Do dữ liệu thu được mang cả đặc trưng hình học đồng thời (không gian) và đặc trưng chuỗi (thời gian), mạng lai được thiết kế gồm:
-    \vspace{0.2cm}
-    \begin{itemize}
-        \item \textbf{Input Layer:} Nhận vector đặc trưng kích thước $(Batch\_size, Time\_steps, 11)$.
-        \item \textbf{Mạng Conv1D:} Quét cục bộ để trích xuất mối quan hệ không gian giữa vị trí các ngón tay và hướng bàn tay.
-        \item \textbf{Mạng Bi-LSTM (Mạng LSTM hai chiều):} Ghi nhớ các phụ thuộc ngữ cảnh dài hạn theo cả chiều xuôi và ngược của dòng thời gian cử chỉ cử động.
-        \item \textbf{Dense \& Softmax Layer:} Chuyển đổi trạng thái ẩn cuối cùng thành phân phối xác suất của 26 chữ cái ký hiệu.
-    \end{itemize}
+\section{Chuẩn bị dữ liệu và huấn luyện mô hình}
+\begin{frame}{4. Chuẩn bị dữ liệu }
+    \begin{block}{Quy trình thu thập và xử lý dữ liệu}
+        Dữ liệu cảm biến từ găng tay được gửi đến máy tính thông qua giao thức BLE. Sau đó chương trình sẽ thu thập các động tác, gán nhãn và lưu trữ vào một file CSV. Sau đó dữ liệu được chuẩn hóa và chia thành các chuỗi thời gian có độ dài cố định 50 mẫu, tương đương với 1.7 giây để hệ thống có thể nhận biết chính xác một ký hiệu ngôn ngữ ký hiệu
+        \begin{figure}
+            \includegraphics[width=0.7\textwidth]{../img/view_realtime_data.png}
+            \caption{Quy trình thu thập và xử lý dữ liệu từ găng tay thông minh}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{4. Chuẩn bị dữ liệu }
+    \begin{block}{Quy trình thu thập và xử lý dữ liệu}
+        \begin{figure}
+            \includegraphics[width=0.7\textwidth]{../img/load_old_data.png}
+            \caption{Tùy chọn xem dữ liệu và xuất dữ liệu ra dataset để huấn luyện mô hình học máy}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{4. Chuẩn bị dữ liệu}
+    \begin{block}{Quy trình thu thập và xử lý dữ liệu}
+        \begin{figure}
+            \includegraphics[width=0.7\textwidth]{../img/hello_example.png}
+            \caption{Ví dụ về một động tác ngôn ngữ ký hiệu "Xin chào" được thu thập}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{4. Chuẩn bị dữ liệu}
+    \begin{block}{Quy trình thu thập và xử lý dữ liệu}
+        Có tổng cộng 10 ký hiệu ngôn ngữ được thu thập, mỗi ký hiệu được thu thập khoảng 200 mẫu. Dữ liệu sau khi được chuẩn hóa sẽ được chia thành tập huấn luyện, tập xác thực và tập kiểm thử theo tỷ lệ 70\%, 15\% và 15\%. Việc chia dữ liệu theo tỷ lệ này giúp đảm bảo rằng mô hình học máy có đủ dữ liệu để học và đánh giá hiệu năng một cách chính xác.
+        \begin{table}[htbp]
+        \caption{Thông tin về số ký hiệu được thu thập}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|c|c| }
+        \hline
+        Label & Tên & Mô tả & Số lượng mẫu \\
+        \hline
+        0 & Free & Trạng thái tự do, không làm gì  & 490 &  \\ 
+        1 & Hold & Bàn tay nắm lại & 325 &  \\
+        2 & Happy & Mu bàn tay ngửa, xoay quanh trước ngực & 120 &  \\
+        3 & Hello & Động tác xin chào & 205 &  \\
+        4 & I & Chỉ vào bản thân & 198 &  \\
+        5 & Meet & Ngón tay trỏ dựng đứng trước ngực, hai tay chạm vào nhau & 250 &  \\
+        6 & Name & Động tác nói về tên & 220 &  \\
+        7 & You & Chỉ vào người khác & 277 &  \\
+        8 & Thank you & Thể hiện hành động cảm ơn & 206 &  \\
+        9 & Good bye & Chào tạm biệt & 181 &  \\
+        \hline
+        \end{tabular}
+        \end{table}
+    \end{block}
+\end{frame}
+\begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
+    \begin{block}{Mô hình học máy đề xuất: Mạng lai CNN + LSTM}
+        \begin{figure}
+            \includegraphics[width=1\textwidth]{../img/model_SLR.png}
+            \caption{Mô hình học máy đề xuất}
+        \end{figure}
+    \end{block}
 \end{frame}
 
 \section{Kết Quả Thực Nghiệm}
-\begin{frame}{5. Kết Quả Thực Nghiệm \& Đánh Giá}
-    Thử nghiệm trên tập dữ liệu chuẩn ngôn ngữ ký hiệu Mỹ (ASL) với 5.000 mẫu:
-    \vspace{0.2cm}
-    \begin{table}
+\begin{frame}{6. Kết Quả Thực Nghiệm \& Đánh Giá}
+    \begin{block}{Kết quả huấn luyện trên bộ dữ liệu ngôn ngữ ký hiệu}
+       \begin{figure}
+            \includegraphics[width=0.67\textwidth]{../img/training_loss_SLR_qat.png}
+            \includegraphics[width=0.32\textwidth]{../img/confuqat_slr.png}
+            \caption{Kết quả huấn luyện mô hình C-LSTM trên bộ dữ liệu ngôn ngữ ký hiệu}
+        \end{figure}
+         Mô hình C-LSTM sau khi được tối ưu hóa bằng kỹ thuật QAT đạt được độ chính xác là $97.58\%$ trên tập kiểm thử, 
+    \end{block}
+\end{frame}
+
+\section{Kết Quả Thực Nghiệm}
+\begin{frame}{6. Kết Quả Thực Nghiệm \& Đánh Giá}
+   
+Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ngữ ký hiệu:
+\begin{table}[htbp]
+\caption{Kết quả đánh giá mô hình C-LSTM}
+\label{tab:clstm_report_grid}
+\centering
+\footnotesize
+\begin{tabular}{|l|c|c|c|c|}
+\hline
+\textbf{Nhãn (Class)} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-score} & \textbf{Support} \\ \hline
+0 & 0.9796 & 0.9796 & 0.9796 & 49 \\ \hline
+1 & 1.0000 & 0.9697 & 0.9846 & 33 \\ \hline
+2 & 1.0000 & 1.0000 & 1.0000 & 12 \\ \hline
+3 & 0.9500 & 0.9500 & 0.9500 & 20 \\ \hline
+4 & 0.9524 & 1.0000 & 0.9756 & 20 \\ \hline
+5 & 1.0000 & 1.0000 & 1.0000 & 25 \\ \hline
+6 & 1.0000 & 0.9091 & 0.9524 & 22 \\ \hline
+7 & 1.0000 & 0.9643 & 0.9818 & 28 \\ \hline
+8 & 0.9130 & 1.0000 & 0.9545 & 21 \\ \hline
+9 & 0.9474 & 1.0000 & 0.9730 & 18 \\ \hline
+\textbf{Accuracy} & \multicolumn{3}{c|}{0.9758} & 248 \\ \hline
+\textbf{Macro Avg} & 0.9742 & 0.9773 & 0.9752 & 248 \\ \hline
+\textbf{Weighted Avg} & 0.9769 & 0.9758 & 0.9758 & 248 \\ \hline
+\end{tabular}
+\end{table}
+\end{frame}
+
+\section{Kết Quả Thực Nghiệm}
+\begin{frame}{7. Triển khai mô hình trên găng tay thông minh và đánh giá hiệu năng suy luận}
+    \begin{block}{Kết quả triển khai mô hình trên găng tay thông minh}
+       Sau khi nạp mô hình vào ESP32S3, mô hình C-LSTM được tối ưu hóa bằng kỹ thuật QAT có số tham số là 56,602,  đạt được tốc độ suy luận trung bình là 130ms trên mỗi mẫu dữ liệu. Tỉ lệ nén mô hình đạt được là 2.2 lần so với mô hình gốc, giúp giảm đáng kể kích thước mô hình từ 293.1KB xuống còn 132.8KB.
+       \begin{figure}
+            \includegraphics[width=0.5\textwidth]{../img/AI_APP.png}
+            \caption{Kết quả suy luận trên găng tay thông minh}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+
+\begin{frame}{8. Hiệu năng khi hoạt động thực tế}
+    \begin{block}{Hoạt động thực tế của găng tay thông minh}
         \centering
-        \small
-        \begin{tabular}{lccc}
-            \toprule
-            \textbf{Mô hình phân loại} & \textbf{Accuracy} & \textbf{F1-Score} & \textbf{Độ trễ (ms)} \\
-            \midrule
-            Random Forest & 88.5\% & 0.87 & $\sim$5 \\
-            SVM (RBF Kernel) & 91.2\% & 0.90 & $\sim$12 \\
-            Simple RNN & 93.8\% & 0.92 & $\sim$25 \\
-            \textbf{Mạng lai Conv1D + BiLSTM} & \textbf{97.4\%} & \textbf{0.97} & \textbf{$\sim$35} \\
-            \bottomrule
-        \end{tabular}
-        \caption{Bảng so sánh hiệu năng của các thuật toán}
-    \end{table}
-    \begin{block}{Nhận xét}
-        Mô hình đề xuất cho độ chính xác vượt trội ($97.4\%$). Độ trễ phản hồi khoảng $35$ms hoàn toàn đáp ứng tốt tiêu chuẩn tương tác thời gian thực (Real-time) của con người.
+        \href{../img/IMG_3157.mp4}{
+            \includegraphics[width=0.5]{../img/AI_APP.png} \\ % Một tấm ảnh đại diện
+            \vspace{0.2cm}
+            \beamerbutton{Bấm để mở Video bằng VLC/Windows Player}
+        }
     \end{block}
 \end{frame}
 
 \section{Kết Luận \& Hướng Phát Triển}
-\begin{frame}{6. Kết Luận \& Hướng Phát Triển}
+\begin{frame}{9. Kết Luận \& Hướng Phát Triển}
     \begin{itemize}
         \item \textbf{Kết luận:}
         \begin{itemize}
-            \item Thử nghiệm thành công giải pháp phần cứng đeo được nhỏ gọn, chi phí thấp, miễn nhiễm với nhiễu môi trường ánh sáng.
-            \item Thuật toán tối ưu hóa tốt chuỗi thời gian, đảm bảo độ chính xác cực cao khi phân tách cử chỉ động phức tạp.
+            \item Đề tài đã tối ưu hóa thành công mô hình C-LSTM cho vi điều khiển ESP32S3 bằng kỹ thuật Quantization Aware Training, HPO, L2 penalty, weight balancing, giúp cho mô hình đạt được độ chính xác cao và tổng quát hóa tốt trên các bộ dữ liệu, đặc biệt là bộ dữ liệu HAR và bộ dữ liệu ngôn ngữ ký hiệu thu thập từ găng tay thông minh.
+            \item Thiết kế một quy trình huấn luyện và tối ưu hóa mô hình học máy một cách toàn diện, từ việc đánh giá mô hình trên máy tính đến việc triển khai và đánh giá hiệu năng suy luận trên phần cứng thực tế, đã chứng minh tính khả thi của việc áp dụng các kỹ thuật tối ưu hóa mô hình học máy nhẹ trên vi điều khiển.
+            \item Phát triển thành công một găng tay thông minh sử dụng cảm biến uốn cong và IMU để nhận diện ngôn ngữ ký hiệu, mở ra cơ hội ứng dụng thực tế cho cộng đồng người khiếm thính trong việc giao tiếp hàng ngày.
+            
         \end{itemize}
         \vspace{0.3cm}
         \item \textbf{Hướng phát triển tương lai:}
         \begin{itemize}
+            \item Khai phá thêm các kiến trúc mô hình học máy nhẹ khác như transformer nhỏ gọn hoặc mạng CNN sâu hơn.
+            \item Tối ưu hóa các toán tử tính toán của mô hình để tận dụng được kiến trục SIMD trên ESP32S3, giúp tăng tốc độ suy luận.
             \item Mở rộng bộ từ điển ký hiệu sang các cụm từ ngữ cảnh dài trong đời sống hằng ngày.
-            \item Ứng dụng kỹ thuật lượng tử hóa mô hình (Model Quantization) để triển khai trực tiếp dạng \textbf{Edge AI} ngay trên vi điều khiển nhúng (như STM32, ESP32) mà không cần máy tính ngoại vi.
+            \item Thêm các tính năng hỗ trợ như ngữ pháp để người khiếm thính có thể giao tiếp một cách tự nhiên và đúng hơn.
         \end{itemize}
     \end{itemize}
 \end{frame}
@@ -276,9 +372,9 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \begin{center}
         \Huge \textcolor{NavyBlue}{\textbf{XIN TRÂN TRỌNG CẢM ƠN!}}
         \vspace{0.8cm}
-        \large \\ Kính mong nhận được sự đóng góp từ Hội đồng và các bạn.
+        \large \\ Kính mong nhận được sự đánh giá từ các thầy cô trong Hội đồng
         \vspace{0.6cm}
-        \small \\ \textbf{Liên hệ:} researcher@university.edu.vn \\ \textbf{Phòng Thí Nghiệm:} Lab-Robotics \& Embedded Systems
+        \small \\ \textbf{Liên hệ:} vmchanh.sdh242@hcmut.edu.vn \\ \textbf{Phòng Thí Nghiệm:} ACLAB - trường đại học Bách Khoa TP.HCM
     \end{center}
 \end{frame}
 
