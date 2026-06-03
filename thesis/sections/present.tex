@@ -61,8 +61,20 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 
 \section{Thiết kế và tối ưu mô hình học máy nhẹ trên vi điều khiển}
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
-    \begin{block}{Thiết kế mô hình học máy đề xuất: Mạng lai Conv1D + LSTM}
-       Kiến trúc mô hình học máy sử dụng mạng lai Conv1D + LSTM được thiết kế để tận dụng cả đặc trưng không gian và thời gian của dữ liệu cảm biến. Mạng Conv1D giúp trích xuất các đặc trưng cục bộ từ chuỗi thời gian, trong khi LSTM ghi nhớ các phụ thuộc dài hạn giữa các bước thời gian, rất quan trọng đối với việc nhận diện cử chỉ động phức tạp.\\
+    \begin{block}{Xác định tập dữ liệu phù hợp cho huấn luyện mô hình học máy}
+       Sử dụng bộ dữ liệu HAR để có được cái nhìn tổng quát hơn về hiệu năng của mô hình.
+       Dữ liệu HAR được chia thành 6 lớp hoạt động khác nhau (đi bộ, đi bộ lên cầu thang, đi bộ xuống cầu thang, ngồi, đứng, nằm).  Bộ dữ được chia tập huấn luyện, tập xác thực và tập kiểm thử theo tỷ lệ 55\%, 15\% và 30\%. Trong đó, tỉ lệ trên tập kiểm thử được chia sẵn từ bộ dữ liệu.
+       \begin{figure}
+       \includegraphics[width=0.45\textwidth]{../img/dataset.png}
+       \includegraphics[width=0.48\textwidth]{../img/dataset_url.png}
+       \caption{Bộ dữ liệu HAR được sử dụng để huấn luyện mô hình C-LSTM}
+       \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+    \begin{block}{Thiết kế mô hình học máy đề xuất: CNN + LSTM}
+       Kiến trúc mô hình học máy sử dụng mạng lai CNN + LSTM được thiết kế để tận dụng cả đặc trưng không gian và thời gian của dữ liệu cảm biến. Mạng CNN giúp trích xuất các đặc trưng cục bộ từ chuỗi thời gian, trong khi LSTM ghi nhớ các phụ thuộc dài hạn giữa các bước thời gian, rất quan trọng đối với việc nhận diện cử chỉ động phức tạp.\\
         \includegraphics[width=1\textwidth]{../img/model.png}
     \end{block}
     % \pause
@@ -77,17 +89,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \end{block}
 \end{frame}
 
-\begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
-    \begin{block}{Thiết kế mô hình học máy đề xuất: Mạng lai C-LSTM}
-       Áp dụng mô hình này hoạt động trên bộ dữ liệu HAR để có được cái nhìn tổng quát hơn về hiệu năng của mô hình.
-       Dữ liệu HAR được chia thành 6 lớp hoạt động khác nhau (đi bộ, đi bộ lên cầu thang, đi bộ xuống cầu thang, ngồi, đứng, nằm).  Bộ dữ được chia tập huấn luyện, tập xác thực và tập kiểm thử theo tỷ lệ 55\%, 15\% và 30\%. Trong đó, tỉ lệ trên tập kiểm thử được chia sẵn từ bộ dữ liệu.
-       \begin{figure}
-       \includegraphics[width=0.45\textwidth]{../img/dataset.png}
-       \includegraphics[width=0.48\textwidth]{../img/dataset_url.png}
-       \caption{Bộ dữ liệu HAR được sử dụng để huấn luyện mô hình C-LSTM}
-       \end{figure}
-    \end{block}
-\end{frame}
+
 
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
     \begin{block}{Kết quả sau huấn luyện trên bộ dữ liệu HAR với phương pháp Hyperband}
@@ -105,10 +107,12 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 32 LSTM units & 89.712\% & 0.910\% & 9,942 \\
         16 CNN filters - 64 LSTM units & 90.261\% & 1.765\% & 27,702 \\
         16 CNN filters - 96 LSTM units & 90.343\% & 1.106\% & 55,702 \\
+        % 16 CNN filters - 128 LSTM units* & 91.177\% & 1.352\% & 93,942 \\
         \hline
         \end{tabular}
         \end{table}
         Optimizer: Adam, Learning Rate: 0.0005, Batch Size: 1024, L2 Regularization: 0.0001, Epochs: 200, Early Stopping với patience là 30.
+
     \end{block}
 \end{frame}
 
@@ -128,15 +132,19 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 32 LSTM units   & 218.9 & 247.7  & -13.1\% \\
         16 CNN filters - 64 LSTM units   & 298.9 & 268.9  & 10.0\% \\
         16 CNN filters - 96 LSTM units   & 404.2 & 293.1  & 27.5\% \\
+        % 16 CNN filters - 128 LSTM units* & 557.0 & 330.8  & 40.6\% \\
+
         \hline
         \end{tabular}
         \end{table}
     \end{block}
     
     \begin{block}{Nhận xét}
-        Hiệu ứng lượng tử hóa hoạt động tốt trên các cấu hình có lượng LSTM lớn hơn, điều này được giải thích bởi chi phí lượng tử lớn hơn số lượng tham số của mô hình. Cụ thể, khi áp dụng kỹ thuật QAT, mô hình đã chèn thêm hai lớp quantized và dequantized.
+     Hiệu ứng lượng tử hóa hoạt động tốt trên các cấu hình có lượng LSTM lớn hơn, điều này được giải thích bởi chi phí lượng tử lớn hơn số lượng tham số của mô hình. Cụ thể, khi áp dụng kỹ thuật QAT, mô hình đã chèn thêm hai lớp quantized và dequantized. 
+    %  \footnote{*Khi so sánh với mô hình đơn LSTM 96 lớp thì mô hình này cho ra performance tốt hơn, số lượng tham số ít hơn, thời gian suy luận nhanh hơn. Do đó, việc tìm kiếm mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units được chọn để nạp lên ESP32S3 và đánh giá hiệu năng suy luận.}
+   
     \end{block}
-    
+  
 \end{frame}
 
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
@@ -157,11 +165,11 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         \hline
         16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
         16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
+        % 16 CNN filters - 128 LSTM units*  & 93.77\% & 2,100ms & 93,942 & 330.77 \\
         \hline
         \end{tabular}
         \end{table}
-        \footnotesize
-       Backtest trên tập kiểm thử, mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units đạt được độ chính xác là 93.48\% kết quả đạt được cao hơn so với mô hình C-LSTM gốc với độ chính xác là 90.34\%. Điều này được giải thích bởi việc áp dụng kỹ thuật QAT trên trọng số của mô hình đã giúp mô hình học được các đặc trưng quan trọng hơn, và góp phần loại bỏ các yếu tố gây nhiễu qua quá trình quantized và dequantized.
+  
     \end{block}
 \end{frame}
 
@@ -212,7 +220,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \begin{block}{Luồng xử lý dữ liệu trên ESP32S3}
     \begin{figure}
-        \includegraphics[width=0.7\textwidth]{../img/esp32s3_read_sensor.png}
+        \includegraphics[width=0.8\textwidth]{../img/esp32s3_read_sensor.png}
         \caption{Luồng xử lý dữ liệu trên ESP32S3}
     \end{figure}
     \end{block}
@@ -222,7 +230,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \section{Chuẩn bị dữ liệu và huấn luyện mô hình}
 \begin{frame}{4. Chuẩn bị dữ liệu }
     \begin{block}{Quy trình thu thập và xử lý dữ liệu}
-        Dữ liệu cảm biến từ găng tay được gửi đến máy tính thông qua giao thức BLE. Sau đó chương trình sẽ thu thập các động tác, gán nhãn và lưu trữ vào một file CSV. Sau đó dữ liệu được chuẩn hóa và chia thành các chuỗi thời gian có độ dài cố định 50 mẫu, tương đương với 1.7 giây để hệ thống có thể nhận biết chính xác một ký hiệu ngôn ngữ ký hiệu
+        Dữ liệu cảm biến từ găng tay được gửi đến máy tính thông qua giao thức BLE. Sau đó chương trình sẽ thu thập các động tác, gán nhãn và lưu trữ vào một file CSV. Sau đó dữ liệu được chuẩn hóa và chia thành các chuỗi thời gian có độ dài cố định 50 mẫu, tương đương với 1.7 giây để hệ thống có thể nhận biết chính xác một từ
         \begin{figure}
             \includegraphics[width=0.7\textwidth]{../img/view_realtime_data.png}
             \caption{Quy trình thu thập và xử lý dữ liệu từ găng tay thông minh}
@@ -275,7 +283,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \end{block}
 \end{frame}
 \begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
-    \begin{block}{Mô hình học máy đề xuất: Mạng lai CNN + LSTM}
+    \begin{block}{ Mạng CNN + LSTM sau khi áp dụng quy trình tối ưu hóa}
         \begin{figure}
             \includegraphics[width=1\textwidth]{../img/model_SLR.png}
             \caption{Mô hình học máy đề xuất}
@@ -295,9 +303,8 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \end{block}
 \end{frame}
 
-\section{Kết Quả Thực Nghiệm}
+
 \begin{frame}{6. Kết Quả Thực Nghiệm \& Đánh Giá}
-   
 Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ngữ ký hiệu:
 \begin{table}[htbp]
 \caption{Kết quả đánh giá mô hình C-LSTM}
@@ -324,7 +331,6 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
 \end{table}
 \end{frame}
 
-\section{Kết Quả Thực Nghiệm}
 \begin{frame}{7. Triển khai mô hình trên găng tay thông minh và đánh giá hiệu năng suy luận}
     \begin{block}{Kết quả triển khai mô hình trên găng tay thông minh}
        Sau khi nạp mô hình vào ESP32S3, mô hình C-LSTM được tối ưu hóa bằng kỹ thuật QAT có số tham số là 56,602,  đạt được tốc độ suy luận trung bình là 130ms trên mỗi mẫu dữ liệu. Tỉ lệ nén mô hình đạt được là 2.2 lần so với mô hình gốc, giúp giảm đáng kể kích thước mô hình từ 293.1KB xuống còn 132.8KB.
@@ -339,7 +345,7 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
 \begin{frame}{8. Hiệu năng khi hoạt động thực tế}
     \begin{block}{Hoạt động thực tế của găng tay thông minh}
         \centering
-        \href{../img/IMG_3157.mp4}{
+        \href{../img/video_demo.mp4}{
             \includegraphics[width=0.5\textwidth]{../img/AI_APP.png} \\
             \vspace{0.2cm}
             \beamerbutton{Bấm để mở Video bằng VLC/Windows Player}
