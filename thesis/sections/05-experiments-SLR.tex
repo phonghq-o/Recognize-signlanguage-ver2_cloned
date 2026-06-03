@@ -880,14 +880,14 @@ Sau khi hoàn thiện phần thu thập dữ liệu, tập dữ liệu đã đư
     Quá trình huấn luyện: 
 
 \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/ori_c_LSTM_training_loss.png}}
+    \centering{\includegraphics[width=1\textwidth]{../img/training_loss_SLR_base.png}}
         \vspace*{1mm}
         \caption{Biểu đồ quá trình huấn luyện của mô hình gốc.}
         \label{training_loss}
 \end{figure}
 
     \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/confubase_model.png}}
+    \centering{\includegraphics[width=1\textwidth]{../img/confubase_slr.png}}
         \vspace*{1mm}
         \caption{Bảng ma trận nhầm lẫn của mô hình gốc trên tập kiểm tra.}
         \label{confusion_matrix}
@@ -923,7 +923,7 @@ weighted avg  &   0.9865  &  0.9848  &  0.9848    &   198 \\
 
 
 \begin{figure}[h!]
-\centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss.png}}
+\centering{\includegraphics[width=1\textwidth]{../img/training_loss_SLR_qat.png}}
         \vspace*{1mm}
         \caption{Biểu đồ quá trình huấn luyện của mô hình sử dụng QAT.}
         \label{training_loss_qat}
@@ -931,7 +931,7 @@ weighted avg  &   0.9865  &  0.9848  &  0.9848    &   198 \\
 
 Đối với mô hình đã được sử dụng QAT, các chỉ số được thể hiện như bảng dưới đây:
 \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/confuqat_model.png}}
+    \centering{\includegraphics[width=1\textwidth]{../img/confuqat_slr.png}}
         \vspace*{1mm}
         \caption{Bảng ma trận nhầm lẫn của mô hình sử dụng QAT trên tập kiểm tra.}
         \label{confusion_matrix_qat}

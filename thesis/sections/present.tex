@@ -79,12 +79,13 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     \end{block}
     % \pause
     \begin{block}{Tối ưu hóa mô hình}
+        \footnotesize
         \begin{itemize}
             \item Sử dụng kỹ thuật Quantization Aware Training (QAT) 8 bit cho trọng số và 16 bit cho hàm activation để giảm kích thước mô hình. 
             \item Áp dụng kỹ thuật điều chỉnh siêu tham số (Hyperparameter Optimization) bằng cách sử dụng Hyperband để tìm ra cấu hình tốt nhất cho số lượng lớp, số lượng đơn vị ẩn, tốc độ học.
             \item Sử dụng kỹ thuật L2 penalty để giảm thiểu overfitting và tăng khả năng tổng quát hóa của mô hình.
             \item Sử dụng Early Stopping để ngăn chặn việc huấn luyện quá mức và giảm thiểu thời gian huấn luyện.
-            \item Áp dụng weight balancing để xử lý vấn đề mất cân bằng lớp trong tập dữ liệu, đảm bảo rằng mô hình không bị thiên vị về các lớp phổ biến hơn.
+            \item Áp dụng weight balancing để xử lý vấn đề mất cân bằng số lượng mẫu trong tập dữ liệu, đảm bảo rằng mô hình không bị thiên vị về các nhãn phổ biến hơn.
         \end{itemize}
     \end{block}
 \end{frame}
@@ -107,7 +108,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 32 LSTM units & 89.712\% & 0.910\% & 9,942 \\
         16 CNN filters - 64 LSTM units & 90.261\% & 1.765\% & 27,702 \\
         16 CNN filters - 96 LSTM units & 90.343\% & 1.106\% & 55,702 \\
-        % 16 CNN filters - 128 LSTM units* & 91.177\% & 1.352\% & 93,942 \\
+        16 CNN filters - 128 LSTM units* & 91.177\% & 1.352\% & 93,942 \\
         \hline
         \end{tabular}
         \end{table}
@@ -132,16 +133,17 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 32 LSTM units   & 218.9 & 247.7  & -13.1\% \\
         16 CNN filters - 64 LSTM units   & 298.9 & 268.9  & 10.0\% \\
         16 CNN filters - 96 LSTM units   & 404.2 & 293.1  & 27.5\% \\
-        % 16 CNN filters - 128 LSTM units* & 557.0 & 330.8  & 40.6\% \\
+        16 CNN filters - 128 LSTM units \footnote{Khi so sánh với mô hình đơn LSTM 96 lớp thì mô hình này cho ra performance tốt hơn, số lượng tham số ít hơn, thời gian suy luận nhanh hơn. Do đó, việc tìm kiếm mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units được chọn để nạp lên ESP32S3 và đánh giá hiệu năng suy luận.} & 557.0 & 330.8  & 40.6\% \\
 
         \hline
         \end{tabular}
         \end{table}
+        
     \end{block}
     
     \begin{block}{Nhận xét}
      Hiệu ứng lượng tử hóa hoạt động tốt trên các cấu hình có lượng LSTM lớn hơn, điều này được giải thích bởi chi phí lượng tử lớn hơn số lượng tham số của mô hình. Cụ thể, khi áp dụng kỹ thuật QAT, mô hình đã chèn thêm hai lớp quantized và dequantized. 
-    %  \footnote{*Khi so sánh với mô hình đơn LSTM 96 lớp thì mô hình này cho ra performance tốt hơn, số lượng tham số ít hơn, thời gian suy luận nhanh hơn. Do đó, việc tìm kiếm mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units được chọn để nạp lên ESP32S3 và đánh giá hiệu năng suy luận.}
+     
    
     \end{block}
   
@@ -176,11 +178,11 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
     \begin{block}{Thông tin thêm về hiệu năng của mô hình}
         \begin{figure}
-                \includegraphics[width=0.5\textwidth]{../img/ori_C_LSTM_training_loss.png}
-                \includegraphics[width=0.25\textwidth]{../img/confubase_model.png}
+                \includegraphics[width=0.5\textwidth]{../img/base_C_LSTM_training_loss_HAR.png}
+                \includegraphics[width=0.25\textwidth]{../img/confubase_har.png}
                 \caption{Biểu đồ huấn luyện trên bộ dữ liệu HAR với mô hình C-LSTM gốc}
-                \includegraphics[width=0.5\textwidth]{../img/qat_C_LSTM_training_loss.png}
-                \includegraphics[width=0.25\textwidth]{../img/confuqat_model.png}
+                \includegraphics[width=0.5\textwidth]{../img/qat_C_LSTM_training_loss_HAR.png}
+                \includegraphics[width=0.25\textwidth]{../img/confuqat_har.png}
                 \caption{Biểu đồ huấn luyện trên bộ dữ liệu HAR với mô hình C-LSTM sau khi tối ưu hóa bằng QAT}
         \end{figure}
     \end{block}
@@ -346,9 +348,9 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
     \begin{block}{Hoạt động thực tế của găng tay thông minh}
         \centering
         \href{../img/video_demo.mp4}{
-            \includegraphics[width=0.5\textwidth]{../img/AI_APP.png} \\
+            \includegraphics[width=0.5\textwidth]{../img/overlay.png} \\
             \vspace{0.2cm}
-            \beamerbutton{Bấm để mở Video bằng VLC/Windows Player}
+            \beamerbutton{Nhấn để mở Video}
         }
     \end{block}
 \end{frame}
@@ -374,13 +376,29 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
     \end{itemize}
 \end{frame}
 
+\section{Nghiên cứu khoa học}
+\begin{frame}{10. Nghiên cứu khoa học}
+    \begin{itemize}
+        \item \textbf{Nghiên cứu khoa học đã công bố:}
+        \begin{itemize}
+            \item Smart Glove for Word-Level Sign Language Recognition Using Flex Sensors, Accelerometer Sensors, and Long-Short Term Memory Model - First Author - The Fourth International Conference on Intelligence of Things \textbf{https://doi.org/10.1007/978-3-032-13254-3}
+        \end{itemize}
+        \vspace{0.3cm}
+        \item \textbf{Nghiên cứu khoa học được chấp nhận trình bày:}
+        \begin{itemize}
+            \item Hyperparameter-Optimized Quantization-Aware training-based machine learning model compression for microcontrollers - First Author - 2026 IEEE Sensors Applications Symposium (SAS 2026)
+            \item C-LSTM Model Compression Using Quantization-Aware Training for ESP32S3 Microcontrollers - First Author - The 2nd International Conference on Intelligent Aerial Access and Applications (IAAA 2026)
+        \end{itemize}
+    \end{itemize}
+
+\end{frame}
 \begin{frame}
     \begin{center}
         \Huge \textcolor{NavyBlue}{\textbf{XIN TRÂN TRỌNG CẢM ƠN!}}
         \vspace{0.8cm}
         \large \\ Kính mong nhận được sự đánh giá từ các thầy cô trong Hội đồng
         \vspace{0.6cm}
-        \small \\ \textbf{Liên hệ:} vmchanh.sdh242@hcmut.edu.vn \\ \textbf{Phòng Thí Nghiệm:} ACLAB - trường đại học Bách Khoa TP.HCM
+        \small \\ \textbf{Liên hệ:} vmchanh.sdh242@hcmut.edu.vn - chanhcei@gmail.com \\ \textbf{Phòng Thí Nghiệm:} ACLAB - trường đại học Bách Khoa TP.HCM
     \end{center}
 \end{frame}
 

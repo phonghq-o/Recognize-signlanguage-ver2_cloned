@@ -320,15 +320,15 @@ Mô hình lượng tử hóa (Quantization-Aware Training - QAT) dựa trên ki�
 \end{lstlisting}
 \newpage
 
-Để so sánh mức độ hiệu quả của mô hình C-LSTM gốc và mô hình C-LSTM đã được huấn luyện với QAT, hình dưới đây trình bày các đường cong Loss và Accuracy trong quá trình huấn luyện của cả hai mô hình. Đường cong này cho phép chúng ta trực quan hóa sự hội tụ của mô hình, cũng như đánh giá tác động của quá trình lượng tử hóa đối với hiệu suất học tập. Với hình \ref{ori_C_LSTM_training_loss}, chúng ta có thể thấy rằng mô hình C-LSTM gốc đạt được độ chính xác cao hơn và hội tụ nhanh hơn so với mô hình C-LSTM đã được huấn luyện với QAT, như được minh họa trong hình tiếp theo. Sự khác biệt này có thể được giải thích bởi việc lượng tử hóa đã làm giảm độ chính xác của trọng số và trạng thái, dẫn đến một số mất mát thông tin trong quá trình huấn luyện. Tuy nhiên, điều quan trọng là đánh giá xem sự giảm hiệu suất này có đáng kể hay không khi so sánh với lợi ích về kích thước mô hình và khả năng triển khai trên thiết bị nhúng hay không. 
+Để so sánh mức độ hiệu quả của mô hình C-LSTM gốc và mô hình C-LSTM đã được huấn luyện với QAT, hình dưới đây trình bày các đường cong Loss và Accuracy trong quá trình huấn luyện của cả hai mô hình. Đường cong này cho phép chúng ta trực quan hóa sự hội tụ của mô hình, cũng như đánh giá tác động của quá trình lượng tử hóa đối với hiệu suất học tập. Với hình \ref{base_C_LSTM_training_loss}, chúng ta có thể thấy rằng mô hình C-LSTM gốc đạt được độ chính xác cao hơn và hội tụ nhanh hơn so với mô hình C-LSTM đã được huấn luyện với QAT, như được minh họa trong hình tiếp theo. Sự khác biệt này có thể được giải thích bởi việc lượng tử hóa đã làm giảm độ chính xác của trọng số và trạng thái, dẫn đến một số mất mát thông tin trong quá trình huấn luyện. Tuy nhiên, điều quan trọng là đánh giá xem sự giảm hiệu suất này có đáng kể hay không khi so sánh với lợi ích về kích thước mô hình và khả năng triển khai trên thiết bị nhúng hay không. 
 \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/ori_C_LSTM_training_loss.png}}
+    \centering{\includegraphics[width=1\textwidth]{../img/base_C_LSTM_training_loss_HAR.png}}
     \vspace*{1mm}
     \caption{Loss and Accuracy curves during training for full-precision C-LSTM model}
-    \label{ori_C_LSTM_training_loss}
+    \label{base_C_LSTM_training_loss}
 \end{figure}
 \begin{figure}[h!]
-    \centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss.png}}
+    \centering{\includegraphics[width=1\textwidth]{../img/qat_C_LSTM_training_loss_HAR.png}}
     \vspace*{1mm}
     \caption{Loss and Accuracy curves during training for quantization-aware trained C-LSTM model}
     \label{qat_C_LSTM_training_loss}
@@ -818,8 +818,5 @@ kết quả thu được trên tập dummy\_dataset.h cho thấy thời gian suy
 \end{table}
 
 Cuối cùng, với phương pháp HPO kết hợp với QAT trên mô hình C-LSTM, nghiên cứu đã thành công trong việc tối ưu hóa hiệu suất dự đoán và giảm kích thước mô hình. Phương pháp này cũng đã tìm ra được một kiến trúc mô hình tối ưu, đưa ra các mô hình phù hợp hơn với các yêu cầu về mặt ứng dụng. Cụ thể những ứng dụng cần thời gian suy luận nhanh hơn có thể lựa chọn mô hình Bayes với số lượng lớp LSTM thấp hơn, trong khi những ứng dụng cần độ chính xác cao hơn có thể lựa chọn mô hình Hyperband với số lượng lớp LSTM cao hơn.
-
-
-
 
 \end{document}
