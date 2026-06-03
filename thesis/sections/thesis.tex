@@ -11,6 +11,7 @@
 \usepackage[table,xcdraw]{xcolor}
 \usepackage{xcolor}
 \usepackage[framemethod=tikz]{mdframed}
+\usepackage{pdfpages}
 \usetikzlibrary{calc}
 \lstdefinestyle{mypython}{
     language=Python,
@@ -26,11 +27,15 @@
 \graphicspath{{img/}{../img/}}
 \renewcommand{\lstlistingname}{Code}
 \begin{document}
+
 \subfile{title}
+\clearpage
+\includepdf{./pdf_default/task_0.pdf}
+
 \clearpage
 \subfile{committment}
 \clearpage
-\subfile{task}
+
 \clearpage
 \subfile{acknowledgements}
 \clearpage
