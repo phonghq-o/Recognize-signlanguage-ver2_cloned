@@ -28,19 +28,29 @@
 \renewcommand{\lstlistingname}{Code}
 \begin{document}
 
-\subfile{title}
+
+% - Trang 3: Tờ nhiệm vụ Đề án tốt nghiệp/ Luận văn thạc sĩ (biểu mẫu 5)
+% - Trang 4: Lời cám ơn
+% - Trang 5: Tóm tắt Đề án tốt nghiệp/ Luận văn thạc sĩ (tiếng Việt và tiếng Anh)
+% - Trang 6: Lời cam đoan của tác giả Đề án tốt nghiệp/ Luận văn thạc sĩ
+% - Mục lục
+% - Toàn bộ nội dung Đề án tốt nghiệp/ Luận văn thạc sĩ
+% - Tài liệu tham khảo
+% - Phụ lục (nếu có)
+
+\includepdf[pages=-]{./pdf_default/title_page2.pdf}
 \clearpage
 \includepdf{./pdf_default/task_0.pdf}
 
 \clearpage
-\subfile{committment}
-\clearpage
-
-\clearpage
 \subfile{acknowledgements}
 \clearpage
-\tableofcontents    
 \subfile{abstraction}
+\clearpage
+\subfile{committment}
+\clearpage
+\tableofcontents    
+
 \subfile{01-introduction}
 \subfile{02-background}
 \subfile{03-method}

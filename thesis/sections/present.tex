@@ -190,11 +190,31 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 
 \section{Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+     \begin{block}{Kiến trúc hệ thống}
+        Hệ thống nhận diện ngôn ngữ ký hiệu được chia ra làm hai giao đoạn chính:
+        - Giai đoạn 1: Thu thập dữ liệu và huấn luyện mô hình học máy
+       \begin{figure}
+       \includegraphics[width=1\textwidth]{../img/data_collector_hori.png}
+       \caption{Thu thập dữ liệu của các động tác tay và huấn luyện mô hình học máy}
+       \end{figure}
+       \end{block}
+\end{frame}
+
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
+     \begin{block}{Kiến trúc hệ thống}
+        Hệ thống nhận diện ngôn ngữ ký hiệu được chia ra làm hai giao đoạn chính:
+        - Giai đoạn 2: Triển khai và sử dụng mô hình học máy
+       \begin{figure}
+       \includegraphics[width=1\textwidth]{../img/data_collector_1_hori.png}
+       \caption{Triển khai và sử dụng mô hình học máy trên găng tay thông minh}
+       \end{figure}
+       \end{block}
+\end{frame}
+\begin{frame}{3. Ứng dụng trên găng tay thông minh nhận diện ngôn ngữ ký hiệu}
      \begin{block}{Thiết kế phần cứng găng tay thông minh}
     Phần cứng găng tay thông minh được thiết kế với 2 vi điều khiển chính là ESP32S3 phiên bản AMOLED 1.8 và ESP32C6 kết hợp 5 cảm biến uống cong (flex sensors) đặt ở mỗi ngón tay để đo độ cong của các ngón và tận dụng cảm biến IMU trên ESP32S3 để đo gia tốc và góc quay của bàn tay. Dữ liệu các cảm biến uốn cong được tổng hợp ở ESP32C6 và gửi đến ESP32S3 qua giao thức UART. ESP32S3 sẽ kết hợp với dữ liệu từ cảm biến IMU để tạo thành một vector đặc trưng 11 chiều (5 chiều từ cảm biến uốn cong và 6 chiều từ cảm biến IMU) làm đầu vào cho mô hình C-LSTM đã được tối ưu hóa để nhận diện các ký hiệu ngôn ngữ.
        \begin{figure}
        \includegraphics[width=1\textwidth]{../img/hardware_schematic.png}
-    %    \includegraphics[width=0.48\textwidth]{../img/3D_printing.png}
        \caption{Sơ đồ phần cứng và thiết kế 3D của găng tay }
        \end{figure}
        \end{block}
