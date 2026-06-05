@@ -13,14 +13,15 @@
 \definecolor{Gold}{RGB}{212,175,55}
 \definecolor{Charcoal}{RGB}{51,51,51}
 
-\setbeamercolor{palette primary}{bg=NavyBlue,fg=white}
-\setbeamercolor{palette secondary}{bg=NavyBlue!80,fg=white}
-\setbeamercolor{palette tertiary}{bg=NavyBlue!60,fg=white}
-\setbeamercolor{structure}{fg=NavyBlue}
-\setbeamercolor{titlelike}{parent=palette primary}
-\setbeamercolor{normal text}{fg=Charcoal}
+% \setbeamercolor{palette primary}{bg=NavyBlue,fg=white}
+% \setbeamercolor{palette secondary}{bg=NavyBlue!80,fg=white}
+% \setbeamercolor{palette tertiary}{bg=NavyBlue!60,fg=white}
+% \setbeamercolor{structure}{fg=NavyBlue}
+% \setbeamercolor{titlelike}{parent=palette primary}
+% \setbeamercolor{normal text}{fg=Charcoal}
 
 % Cấu hình thông tin bài báo cáo
+
 \title[Tối ưu hóa mô hình C-LSTM cho vi điều khiển và ứng dụng trên
 găng tay thông minh nhận diện ngôn ngữ ký hiệu]{Tối ưu hóa mô hình C-LSTM cho vi điều khiển và ứng dụng trên
 găng tay thông minh nhận diện ngôn ngữ ký hiệu}
@@ -32,9 +33,17 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{document}
 
 % Slide tiêu đề
+{
+\usebackgroundtemplate{\includegraphics[width=\paperwidth,height=\paperheight]{../img/present_background_page0.png}}
 \frame{\titlepage}
+}
 
 % Slide mục lục
+
+\usebackgroundtemplate{
+  \tikz[overlay,remember picture] \node[opacity=0.2, at=(current page.center)] {
+    \includegraphics[width=\paperwidth,height=\paperheight]{../img/present_background.png}};
+}
 \begin{frame}{Nội dung báo cáo}
 \tableofcontents
 \end{frame}
