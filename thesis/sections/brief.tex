@@ -5,14 +5,15 @@
 \usepackage{booktabs}
 \usepackage{url}
 
-\title{Optimization of Quantization-Aware Training for Transformer-Based Sign Language Recognition on ESP32-S3}
+\title{Optimizing C-LSTM model for microcontroller and Its Application to Smart Gloves for Sign Language Recognition}
 
 \author{
-\IEEEauthorblockN{Your Name}
+\IEEEauthorblockN{Minh Chanh Vo}
 \IEEEauthorblockA{
-Department of Electrical and Electronics Engineering\\
-Your University\\
-Email: your.email@university.edu
+Department of Computer Science and Engineering\\
+Ho Chi Minh City University of Technology\\
+chanhcei@gmail.com\\
+vmchanh.sdh242@hcmut.edu.vn
 }
 }
 
@@ -21,64 +22,101 @@ Email: your.email@university.edu
 \maketitle
 
 \begin{abstract}
-Sign language recognition (SLR) has gained increasing attention due to its potential to improve communication accessibility for hearing-impaired individuals. While Transformer-based architectures have demonstrated promising performance in sequence modeling tasks, their computational and memory requirements present significant challenges for deployment on resource-constrained microcontrollers. This research proposes the application of Quantization-Aware Training (QAT) to optimize Transformer models for deployment on the ESP32-S3 platform. The study aims to investigate the trade-off between model accuracy, memory consumption, and inference latency while maintaining acceptable recognition performance for real-time sign language recognition.
+This research focuses on optimizing a C-LSTM model for deployment on microcontroller platforms, specifically targeting smart gloves designed for sign language recognition. The study explores various techniques to reduce the model's memory footprint and computational requirements while maintaining high accuracy. The optimized model is then implemented on a microcontroller-based smart glove prototype, demonstrating its effectiveness in real-time sign language recognition applications. The results indicate that the optimized C-LSTM model can achieve significant improvements in efficiency without compromising performance, making it suitable for embedded systems in assistive technologies.
 \end{abstract}
 
 \section{Introduction}
 
-Sign language recognition is an important research area within human-computer interaction and assistive technologies. Recent advances in deep learning have enabled substantial improvements in recognition accuracy through recurrent neural networks, convolutional neural networks, and Transformer architectures.
+Today, TinyML and Edge AI applications on microcontrollers are still not fully efficient. Most existing research has focused on deploying machine learning models on microprocessors and FPGAs. However, microprocessor-based solutions often result in higher power consumption, while FPGA-based implementations have primarily concentrated on CNN and ANN architectures, with relatively limited attention given to recurrent neural networks (RNNs) and Long Short-Term Memory (LSTM) models. Furthermore, challenges remain regarding the scalability and practical deployment of such solutions.
 
-Among these approaches, Transformers have shown strong capabilities in capturing long-range temporal dependencies. However, their deployment on edge devices remains challenging due to limited computational resources and memory constraints.
-
-The ESP32-S3 microcontroller has emerged as a popular platform for TinyML applications because of its low cost, integrated AI acceleration capabilities, and low power consumption. Nevertheless, deploying Transformer models on ESP32-S3 requires aggressive optimization techniques.
-
-Quantization-Aware Training (QAT) has been widely adopted as an effective method to reduce model size and computational complexity while minimizing accuracy degradation. This work investigates the feasibility of applying QAT to Transformer-based sign language recognition systems targeting ESP32-S3 deployment.
-
-\section{Problem Statement}
-
-Although Transformer architectures achieve high recognition accuracy, their memory footprint and computational requirements often exceed the capabilities of microcontroller-class hardware.
-
-Current studies primarily focus on improving recognition performance, while limited attention has been given to practical deployment on highly resource-constrained platforms such as ESP32-S3. Therefore, an efficient optimization strategy is required to bridge the gap between model performance and hardware limitations.
+This thesis aims to develop and deploy an efficient RNN-based model that maintains high classification accuracy while reducing computational and memory requirements for microcontroller platforms. The proposed approach is then applied to a smart glove system for sign language recognition. The resulting system can help deaf and hard-of-hearing individuals communicate more independently with others. Compared with traditional vision-based approaches that rely on cameras, smart gloves are not constrained by environmental conditions or camera placement and offer better privacy protection.
 
 \section{Research Objectives}
 
-The primary objective of this research is to develop a Transformer-based sign language recognition model that can operate efficiently on ESP32-S3.
+This thesis focuses on two main objectives. First, it proposes a systematic procedure for identifying the optimal hyperparameters for model training and employs Quantization-Aware Training (QAT) to compress the model. The proposed approach aims to produce a lightweight model while maintaining accuracy comparable to that of the original uncompressed model.
 
-Specific objectives include:
+Second, this thesis develops a smart glove system using flex sensors to measure finger bending, an inertial measurement unit (IMU) to capture hand motion signals, and an ESP32-S3 microcontroller as the main processing unit. The optimized and compressed model obtained from the first objective is then deployed on the ESP32-S3 platform.
 
-\begin{itemize}
-    \item Design a lightweight Transformer architecture for sign language recognition.
-    \item Apply Quantization-Aware Training during model development.
-    \item Convert the optimized model into TensorFlow Lite format.
-    \item Deploy and evaluate the model on ESP32-S3.
-    \item Analyze the trade-off between accuracy, latency, and memory usage.
-\end{itemize}
+By combining these two objectives, the proposed framework enables efficient sign language recognition on a resource-constrained microcontroller while maintaining high recognition performance.
+e the trade-off between accuracy, latency, and memory usage.
+
 
 \section{Research Questions}
-
 The study aims to answer the following questions:
-
 \begin{itemize}
-    \item How much can QAT reduce the model size compared with floating-point models?
-    \item What is the impact of QAT on recognition accuracy?
-    \item Can a Transformer-based model satisfy the memory and latency constraints of ESP32-S3?
-    \item What trade-offs exist between model complexity and deployment performance?
+    \item How to evaluate overall model performance is working well?
+    \item How much can the compressed model size be reduced compared with uncompressed models?
+    \item How to get to signal of handmovement and finger bending?
+    \item How to get dataset for training and testing in sign language recognition?
+    \item How to make smart glove is "smart"?
+    \item How to make user using smart glove comunicate with others in natural language?
+    \item What are the novel contributions of this research?
 \end{itemize}
 
 \section{Methodology}
+This methodology section will answer the research questions and describe the steps to achieve the research objectives.
 
-The proposed workflow is illustrated below:
+\subsection{How to evaluate overall model performance is working well?}
+Can not just evaluate overall model in the dataset created by the myself, to make sure the model is working well, I will evaluate the model on a public dataset. It is HAR dataset, which is a dataset for human activity recognition. The reason this thesis choose this dataset is that it has similar characteristics to the sign language recognition dataset. By evaluating the model on the HAR dataset, this method can assess its performance in a relevant context and ensure that it is working well before applying it to the sign language recognition task.
+The dataset will be split into training, validation, and testing sets with a ratio of 55:15:30, in this the testing dataset was created by publisher. The model's performance will be evaluated using accuaracy and compared with the other papers that also use the same dataset.
+   \begin{figure}
+       \includegraphics[width=0.45\textwidth]{../img/dataset.png}
+       \includegraphics[width=0.48\textwidth]{../img/dataset_url.png}
+       \caption{HAR dataset}
+    \end{figure}
+The model is a C-LSTM model, which is a combination of Convolutional Neural Networks (CNNs) and Long Short-Term Memory (LSTM) networks, combine with Quantization-Aware Training (QAT) to optimize the model for deployment on microcontroller platforms, HPO to find the best hyperparameters for training the model, L2 penalty to prevent overfitting, and early stopping to stop training when the model's performance on the validation set starts to degrade.
+\begin{figure}
+    \includegraphics[width=1\textwidth]{../img/model.png}
+     \caption{C-LSTM model architecture}
+\end{figure}
+The result show that the compressed model can achieve an accuracy of 93\% on the testing set, this is the highest accuracy of compressed models among the papers that also use the same dataset.
+\subsection{How much can the compressed model size be reduced compared with uncompressed models, and performance?}
+The compressed model size can be reduced by up to 27\% compared with the uncompressed model. This significant reduction in model size is achieved through the application of Quantization-Aware Training, which allows for the use of lower precision weights and activations without significantly compromising accuracy. The original uncompressed model may have a size of around 404.2 KB, while the compressed model can be reduced to approximately 293.1 KB, making it suitable for deployment on resource-constrained microcontroller platforms like the ESP32-S3. 
 
-\begin{enumerate}
-    \item Dataset collection and preprocessing.
-    \item Transformer model design and baseline training.
-    \item Quantization-Aware Training.
-    \item TensorFlow Lite conversion.
-    \item Deployment on ESP32-S3.
-    \item Performance evaluation and comparison.
-\end{enumerate}
+Then the compressed model is deployed on the ESP32-S3 microcontroller by following the installation pipeline and embedding testing dataset to flash memory \ref{fig:deployment_pipeline}, and its performance is evaluated in terms of inference time. The results indicate that the best compressed model can achieve an inference time of around 1150 ms per inference \ref{tab:esp32s3_performance}. This demonstrates that the optimized C-LSTM model can effectively balance accuracy and efficiency, making it a viable solution for sign language recognition on embedded systems.
+\begin{figure}
+            \centering
+            \includegraphics[width=0.4\textwidth]{../img/install_pipeline.png}
+            \caption{Model deployment pipeline on ESP32-S3}
+            \label{fig:deployment_pipeline}
+\end{figure}
+\begin{table}[htbp]
+        \caption{ESP32S3 Backtest and Inference performance}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|c|c|}
+        \hline
+        Configuration & Accuracy & Inference Time & Parameter & Model size (KB) \\
+        \hline
+        16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
+        16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
+        \hline
+        \end{tabular}
+        \label{tab:esp32s3_performance}
+\end{table}
 
-The evaluation will focus on recognition accuracy, model size, RAM usage, Flash consumption, and inference latency.
+Overall, the results demonstrate that the compressed C-LSTM model can achieve a significant reduction in size while maintaining high accuracy, and it can be effectively deployed on the ESP32-S3 microcontroller with reasonable inference times for real-time applications.
+\subsection{How to get the signal of hand movement and finger bending?}
+To capture the signals of hand movement and finger bending, the smart glove is equipped with flex sensors and an inertial measurement unit. The flex sensors are strategically placed on the fingers to measure the degree of bending, while the IMU captures the orientation and motion of the hand. The data from these sensors are collected and processed by the ESP32-C6 microcontroller, then sent to the ESP32-S3 microcontroller (AMOLED 1.8 version). \ref{fig:hardware_schematic} illustrates the hardware schematic of the smart glove system.
+\begin{figure}
+       \includegraphics[width=0.4\textwidth]{../img/hardware_schematic.png}
+       \caption{Hardware schematic of the smart glove system}
+       \label{fig:hardware_schematic}
+\end{figure}
+The final smart glove prototype is shown in \ref{fig:smart_glove_prototype}. The flex sensors and IMU work together to provide comprehensive data on hand movements and finger positions, which are essential for accurate sign language recognition.
+
+\begin{figure}
+       \includegraphics[width=0.2\textwidth]{../img/hardware.png}
+       \includegraphics[width=0.21\textwidth]{../img/hardware_1.png}
+       \caption{Smart glove prototype for sign language recognition}
+       \label{fig:smart_glove_prototype}
+\end{figure}
+\subsection{How to get a dataset for training and testing in sign language recognition?}
+To create a dataset for training and testing the sign language recognition model, a data collection process is conducted using the smart glove prototype. Participants are recruited to perform a predefined set of sign language gestures while wearing the smart glove. The flex sensors and IMU capture the corresponding hand movements and finger positions, which are then recorded as raw sensor data. The collected data is preprocessed to extract relevant features and labeled according to the performed gestures. The dataset is then split into training, validation, and testing sets to evaluate the performance of the C-LSTM model. Additionally, efforts are made to ensure that the dataset is diverse and representative of various sign language gestures to enhance the model's generalization capabilities.
+\subsection{How to make the smart glove "smart"?}
+\subsection{How to enable users to communicate with others in natural language using the smart glove?}
+\subsection{What are the novel contributions of this research?}
+
 
 \section{Expected Contributions}
 
