@@ -1,0 +1,151 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\title{Optimization of Quantization-Aware Training for Transformer-Based Sign Language Recognition on ESP32-S3}
+
+\author{
+\IEEEauthorblockN{Your Name}
+\IEEEauthorblockA{
+Department of Electrical and Electronics Engineering\\
+Your University\\
+Email: your.email@university.edu
+}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Sign language recognition (SLR) has gained increasing attention due to its potential to improve communication accessibility for hearing-impaired individuals. While Transformer-based architectures have demonstrated promising performance in sequence modeling tasks, their computational and memory requirements present significant challenges for deployment on resource-constrained microcontrollers. This research proposes the application of Quantization-Aware Training (QAT) to optimize Transformer models for deployment on the ESP32-S3 platform. The study aims to investigate the trade-off between model accuracy, memory consumption, and inference latency while maintaining acceptable recognition performance for real-time sign language recognition.
+\end{abstract}
+
+\section{Introduction}
+
+Sign language recognition is an important research area within human-computer interaction and assistive technologies. Recent advances in deep learning have enabled substantial improvements in recognition accuracy through recurrent neural networks, convolutional neural networks, and Transformer architectures.
+
+Among these approaches, Transformers have shown strong capabilities in capturing long-range temporal dependencies. However, their deployment on edge devices remains challenging due to limited computational resources and memory constraints.
+
+The ESP32-S3 microcontroller has emerged as a popular platform for TinyML applications because of its low cost, integrated AI acceleration capabilities, and low power consumption. Nevertheless, deploying Transformer models on ESP32-S3 requires aggressive optimization techniques.
+
+Quantization-Aware Training (QAT) has been widely adopted as an effective method to reduce model size and computational complexity while minimizing accuracy degradation. This work investigates the feasibility of applying QAT to Transformer-based sign language recognition systems targeting ESP32-S3 deployment.
+
+\section{Problem Statement}
+
+Although Transformer architectures achieve high recognition accuracy, their memory footprint and computational requirements often exceed the capabilities of microcontroller-class hardware.
+
+Current studies primarily focus on improving recognition performance, while limited attention has been given to practical deployment on highly resource-constrained platforms such as ESP32-S3. Therefore, an efficient optimization strategy is required to bridge the gap between model performance and hardware limitations.
+
+\section{Research Objectives}
+
+The primary objective of this research is to develop a Transformer-based sign language recognition model that can operate efficiently on ESP32-S3.
+
+Specific objectives include:
+
+\begin{itemize}
+    \item Design a lightweight Transformer architecture for sign language recognition.
+    \item Apply Quantization-Aware Training during model development.
+    \item Convert the optimized model into TensorFlow Lite format.
+    \item Deploy and evaluate the model on ESP32-S3.
+    \item Analyze the trade-off between accuracy, latency, and memory usage.
+\end{itemize}
+
+\section{Research Questions}
+
+The study aims to answer the following questions:
+
+\begin{itemize}
+    \item How much can QAT reduce the model size compared with floating-point models?
+    \item What is the impact of QAT on recognition accuracy?
+    \item Can a Transformer-based model satisfy the memory and latency constraints of ESP32-S3?
+    \item What trade-offs exist between model complexity and deployment performance?
+\end{itemize}
+
+\section{Methodology}
+
+The proposed workflow is illustrated below:
+
+\begin{enumerate}
+    \item Dataset collection and preprocessing.
+    \item Transformer model design and baseline training.
+    \item Quantization-Aware Training.
+    \item TensorFlow Lite conversion.
+    \item Deployment on ESP32-S3.
+    \item Performance evaluation and comparison.
+\end{enumerate}
+
+The evaluation will focus on recognition accuracy, model size, RAM usage, Flash consumption, and inference latency.
+
+\section{Expected Contributions}
+
+This research is expected to provide both academic and practical contributions.
+
+Academic contributions include:
+
+\begin{itemize}
+    \item Analysis of QAT effectiveness for Transformer architectures.
+    \item Performance evaluation of Transformer deployment on ESP32-S3.
+\end{itemize}
+
+Practical contributions include:
+
+\begin{itemize}
+    \item A lightweight Transformer model suitable for TinyML applications.
+    \item A deployment framework for sign language recognition on embedded systems.
+\end{itemize}
+
+\section{Expected Results}
+
+The target performance metrics are summarized in Table~\ref{tab:results}.
+
+\begin{table}[h]
+\centering
+\caption{Expected Performance Targets}
+\label{tab:results}
+\begin{tabular}{lc}
+\toprule
+Metric & Target \\
+\midrule
+Accuracy & $>$ 90\% \\
+Model Size & $<$ 500 KB \\
+RAM Usage & $<$ 300 KB \\
+Inference Time & $<$ 100 ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+
+This research proposes the application of Quantization-Aware Training to optimize Transformer-based sign language recognition models for deployment on ESP32-S3. The study seeks to balance recognition accuracy and computational efficiency, contributing to the advancement of TinyML solutions for assistive communication technologies.
+
+\begin{thebibliography}{9}
+
+\bibitem{tinyml}
+P. Warden and D. Situnayake,
+\textit{TinyML: Machine Learning with TensorFlow Lite on Arduino and Ultra-Low-Power Microcontrollers}.
+O'Reilly Media, 2020.
+
+\bibitem{transformer}
+A. Vaswani et al.,
+``Attention Is All You Need,''
+in \textit{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem{qat}
+B. Jacob et al.,
+``Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference,''
+in \textit{CVPR}, 2018.
+
+\bibitem{tflite}
+TensorFlow Lite Documentation.
+
+\bibitem{esp32s3}
+ESP32-S3 Technical Reference Manual,
+Espressif Systems.
+
+\end{thebibliography}
+
+\end{document}
