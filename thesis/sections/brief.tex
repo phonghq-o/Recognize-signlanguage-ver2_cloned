@@ -112,9 +112,35 @@ The final smart glove prototype is shown in \ref{fig:smart_glove_prototype}. The
        \label{fig:smart_glove_prototype}
 \end{figure}
 \subsection{How to get a dataset for training and testing in sign language recognition?}
-To create a dataset for training and testing the sign language recognition model, a data collection process is conducted using the smart glove prototype. Participants are recruited to perform a predefined set of sign language gestures while wearing the smart glove. The flex sensors and IMU capture the corresponding hand movements and finger positions, which are then recorded as raw sensor data. The collected data is preprocessed to extract relevant features and labeled according to the performed gestures. The dataset is then split into training, validation, and testing sets to evaluate the performance of the C-LSTM model. Additionally, efforts are made to ensure that the dataset is diverse and representative of various sign language gestures to enhance the model's generalization capabilities.
+Data is collected by the ESP32-S3 and transmitted to a computer via the BLE protocol. The PC software receives and parses the incoming data, assigns labels to each gesture, and exports the labeled dataset to a CSV file for model training.
+
+\begin{figure}
+       \includegraphics[width=0.48\textwidth]{../img/data2pc.png}
+       \includegraphics[width=0.48\textwidth]{../img/view_realtime_data.png}
+       \caption{Data collection process from the smart glove to the PC}
+       \label{fig:data_collection_process}
+\end{figure}
+
+In figure \ref{fig:data_collection_process}, the left image shows the data collection process where the ESP32-S3 collects sensor data and sends it to the PC. The right image displays the real-time data visualization on the PC. This software allows for efficient data collection and labeling.
+
 \subsection{How to make the smart glove "smart"?}
+To make the smart glove "smart," it is equipped with an ESP32-S3 microcontroller that processes the sensor data in real-time. The microcontroller runs the optimized C-LSTM model, which performs sign language recognition based on the input from the flex sensors and IMU. The system is designed to provide immediate feedback to the user, allowing for seamless communication. The flowchart in figure \ref{fig:flowchart_ai_inference} illustrates the AI inference process, where the sensor data is processed by the model to generate output voices corresponding to recognized sign language gestures. This integration of hardware and software enables the smart glove to function as an assistive communication device for individuals with hearing impairments, allowing them to communicate more effectively with others in natural language.
+
+\begin{figure}
+       \includegraphics[width=1\textwidth]{../img/flowchart1.png}
+       \caption{Flowchart of the data collection process}
+       \label{fig:flowchart_data_collection}
+\end{figure}
+\begin{figure}
+       \includegraphics[width=1\textwidth]{../img/flowchart2.png}
+       \caption{Flowchart of the AI inference and output voices}
+       \label{fig:flowchart_ai_inference}
+\end{figure}
+
 \subsection{How to enable users to communicate with others in natural language using the smart glove?}
+
+
+
 \subsection{What are the novel contributions of this research?}
 
 
