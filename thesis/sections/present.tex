@@ -20,7 +20,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \subtitle{Báo cáo luận văn thạc sĩ}
 \author[Học viên nghiên cứu]{Võ Minh Chánh \\ \small Giảng viên hướng dẫn: TS. Lê Trọng Nhân}
 \institute[Đại Học Quốc Gia - Trường đại học Bách Khoa TP.HCM]{Chuyên ngành Khoa học máy tính}
-\date{\today}
+\date{19/6/2026}
 
 \begin{document}
 \setbeamertemplate{footline}{
@@ -119,8 +119,8 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 16 LSTM units & 89.576\% & 1.520\% & 4,902 \\
         16 CNN filters - 32 LSTM units & 89.712\% & 0.910\% & 9,942 \\
         16 CNN filters - 64 LSTM units & 90.261\% & 1.765\% & 27,702 \\
-        16 CNN filters - 96 LSTM units & 90.343\% & 1.106\% & 55,702 \\
-        16 CNN filters - 128 LSTM units* & 91.177\% & 1.352\% & 93,942 \\
+        16 CNN filters - 96 LSTM units & 91.198\% & 1.106\% & 55,702 \\
+        16 CNN filters - 128 LSTM units & 90.954\% & 1.352\% & 93,942 \\
         \hline
         \end{tabular}
         \end{table}
@@ -145,8 +145,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         16 CNN filters - 32 LSTM units   & 218.9 & 247.7  & -13.1\% \\
         16 CNN filters - 64 LSTM units   & 298.9 & 268.9  & 10.0\% \\
         16 CNN filters - 96 LSTM units   & 404.2 & 293.1  & 27.5\% \\
-        16 CNN filters - 128 LSTM units \footnote{Khi so sánh với mô hình đơn LSTM 96 lớp thì mô hình này cho ra performance tốt hơn, số lượng tham số ít hơn, thời gian suy luận nhanh hơn. Do đó, việc tìm kiếm mô hình C-LSTM với cấu hình 16 CNN filters - 96 LSTM units được chọn để nạp lên ESP32S3 và đánh giá hiệu năng suy luận.} & 557.0 & 330.8  & 40.6\% \\
-
+        16 CNN filters - 128 LSTM units  & 557.0 & 330.8  & 40.6\% \\
         \hline
         \end{tabular}
         \end{table}
@@ -155,37 +154,45 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
     
     \begin{block}{Nhận xét}
      Hiệu ứng lượng tử hóa hoạt động tốt trên các cấu hình có lượng LSTM lớn hơn, điều này được giải thích bởi chi phí lượng tử lớn hơn số lượng tham số của mô hình. Cụ thể, khi áp dụng kỹ thuật QAT, mô hình đã chèn thêm hai lớp quantized và dequantized. 
-     
-   
     \end{block}
   
 \end{frame}
 
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
-    \begin{block}{Nạp mô hình lên ESP32S3 và đánh giá hiệu năng suy luận}
+    \begin{block}{Đánh giá mô hình}
         \begin{figure}
-            \includegraphics[width=0.4\textwidth]{../img/install_pipeline.png}
-            \caption{Quy trình nạp mô hình C-LSTM đã được tối ưu hóa bằng kỹ thuật QAT lên ESP32S3}
+            \includegraphics[width=0.5\textwidth]{../img/compare_C_LSTM_model.png}
+            \caption{Biểu đồ so sánh các đặc điểm của từng cấu hình mô hình}
         \end{figure}
     \end{block}
-    \begin{block}{Kết quả backtest và hiệu năng suy luận trên ESP32S3}
-        \begin{table}[htbp]
-        \caption{ESP32S3 Backtest and Inference performance}
-        \centering
-        \footnotesize 
-        \begin{tabular}{|l|c|c|c|c|}
-        \hline
-        Cấu hình & Accuracy & Inference Time & Parameter & Model size (KB) \\
-        \hline
-        16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
-        16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
-        % 16 CNN filters - 128 LSTM units*  & 93.77\% & 2,100ms & 93,942 & 330.77 \\
-        \hline
-        \end{tabular}
-        \end{table}
-  
-    \end{block}
 \end{frame}
+
+
+% \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
+%     \begin{block}{Nạp mô hình lên ESP32S3 và đánh giá hiệu năng suy luận}
+%         \begin{figure}
+%             \includegraphics[width=0.4\textwidth]{../img/install_pipeline.png}
+%             \caption{Quy trình nạp mô hình C-LSTM đã được tối ưu hóa bằng kỹ thuật QAT lên ESP32S3}
+%         \end{figure}
+%     \end{block}
+%     \begin{block}{Kết quả backtest và hiệu năng suy luận trên ESP32S3}
+%         \begin{table}[htbp]
+%         \caption{ESP32S3 Backtest and Inference performance}
+%         \centering
+%         \footnotesize 
+%         \begin{tabular}{|l|c|c|c|c|}
+%         \hline
+%         Cấu hình & Accuracy & Inference Time & Parameter & Model size (KB) \\
+%         \hline
+%         16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
+%         16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
+%         % 16 CNN filters - 128 LSTM units*  & 93.77\% & 2,100ms & 93,942 & 330.77 \\
+%         \hline
+%         \end{tabular}
+%         \end{table}
+  
+%     \end{block}
+% \end{frame}
 
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
     \begin{block}{Thông tin thêm về hiệu năng của mô hình}
@@ -206,7 +213,8 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         Hệ thống nhận diện ngôn ngữ ký hiệu được chia ra làm hai giao đoạn chính:\\
         - Giai đoạn 1: Thu thập dữ liệu và huấn luyện mô hình học máy
        \begin{figure}
-       \includegraphics[width=1\textwidth]{../img/data_collector_hori.png}
+        \centering
+       \includegraphics[width=1\textwidth]{../img/flowchart1.png}
        \caption{Thu thập dữ liệu của các động tác tay và huấn luyện mô hình học máy}
        \end{figure}
        \end{block}
@@ -217,7 +225,8 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         Hệ thống nhận diện ngôn ngữ ký hiệu được chia ra làm hai giao đoạn chính:\\
         - Giai đoạn 2: Triển khai và sử dụng mô hình học máy
        \begin{figure}
-       \includegraphics[width=1\textwidth]{../img/data_collector_1_hori.png}
+       \centering
+       \includegraphics[width=1.07\textwidth]{../img/flowchart2.png}
        \caption{Triển khai và sử dụng mô hình học máy trên găng tay thông minh}
        \end{figure}
        \end{block}
