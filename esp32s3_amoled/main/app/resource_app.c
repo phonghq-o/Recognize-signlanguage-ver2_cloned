@@ -263,7 +263,7 @@ static float get_cpu_load_percent(void)
         return -1.0f;
     }
 
-    TaskStatus_t *task_status = (TaskStatus_t *)malloc(task_count * sizeof(TaskStatus_t));
+    TaskStatus_t *task_status = (TaskStatus_t *)lv_mem_alloc(task_count * sizeof(TaskStatus_t), MALLOC_CAP_DMA);
     if (task_status == NULL) {
         return -1.0f;
     }
@@ -276,7 +276,7 @@ static float get_cpu_load_percent(void)
             idle_runtime += task_status[i].ulRunTimeCounter;
         }
     }
-    free(task_status);
+    lv_mem_free(task_status);
 
     if (total_runtime == 0) {
         return -1.0f;
