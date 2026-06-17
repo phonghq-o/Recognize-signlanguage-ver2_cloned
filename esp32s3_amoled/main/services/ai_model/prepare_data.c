@@ -7,7 +7,7 @@
 #include "services_imu.h"
 #include "services_flexsensor.h"
 #include "esp_log.h"
-#define GYRO_MOTION_THRESHOLD 5000.0f
+#define GYRO_MOTION_THRESHOLD 1000.0f
 #define SLIDE_WINDOW_STEP 25 // Định nghĩa bước dịch chuyển là 25
 
 static portMUX_TYPE s_prepare_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -81,7 +81,7 @@ void check_gyro_motion(void)
     // portEXIT_CRITICAL(&s_prepare_mux);
 
     float sum_abs_gx = 0, sum_abs_gy = 0, sum_abs_gz = 0;
-    for (size_t i = 0; i < PREPARE_DATA_FRAME_COUNT; i++) {
+    for (size_t i = 24; i < PREPARE_DATA_FRAME_COUNT; i++) {
         sum_abs_gx += s_window[i][3] * s_window[i][3]; // gx
         sum_abs_gy += s_window[i][4] * s_window[i][4]; // gy
         sum_abs_gz += s_window[i][5] * s_window[i][5]; // gz
