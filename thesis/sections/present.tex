@@ -161,7 +161,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
     \begin{block}{Đánh giá mô hình}
         \begin{figure}
-            \includegraphics[width=0.5\textwidth]{../img/compare_C_LSTM_model.png}
+            \includegraphics[width=1\textwidth]{../img/compare_C_LSTM_model.png}
             \caption{Biểu đồ so sánh các đặc điểm của từng cấu hình mô hình}
         \end{figure}
     \end{block}
@@ -328,10 +328,31 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
     \begin{block}{ Mạng CNN + LSTM sau khi áp dụng quy trình tối ưu hóa}
         \begin{figure}
-            \includegraphics[width=1\textwidth]{../img/model_SLR.png}
-            \caption{Mô hình học máy đề xuất}
+            \includegraphics[width=1\textwidth]{../img/compare_C_LSTM_model_SLR.png}
+            \caption{Kết quả sau khi áp dụng quy trình tối ưu hóa mô hình học máy C-LSTM trên bộ dữ liệu găng tay thông minh}
         \end{figure}
     \end{block}
+    \begin{block}{ Mạng CNN + LSTM sau khi áp dụng quy trình tối ưu hóa}
+        Bộ mô hình tốt nhất sau khi được tối ưu bằng HPO và QAT:
+        \begin{table}[htbp]
+        \caption{ESP32S3 Backtest and Inference performance}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|c|c|}
+        \hline
+        Cấu hình & Accuracy & Inference Time & Parameter & Model size (KB) \\
+        \hline
+        16 CNN filters - 32 LSTM units  & 97.98\% & 70ms & 10,586 & 84.77 \\
+        16 CNN filters - 64 LSTM units  & 98.79\% & 130ms & 28,474 & 103.64 \\ 
+        16 CNN filters - 96 LSTM units  & 98.30\% & 200ms & 56,602 & 132.55 \\ 
+        \hline
+        \end{tabular}
+        \end{table}
+    \end{block}
+
+  
+    \end{block}
+
 \end{frame}
 
 \section{Kết Quả Thực Nghiệm}

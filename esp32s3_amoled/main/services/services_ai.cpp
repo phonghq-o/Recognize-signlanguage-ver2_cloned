@@ -284,7 +284,7 @@ static bool run_inference_once()
     }
     ESP_LOGI(TAG, "predicted_label=%d max_val=%.4f" PRId64, predicted_label, max_val);
     check_gyro_motion();
-    if(max_val < 0.90f || !is_gyro_moving()) { 
+    if(max_val < 0.95f || !is_gyro_moving()) { 
         ESP_LOGW(TAG, "Gyro is not moving or confidence is low");
         predicted_label = 0; // treat as unknown if confidence is low
     }
