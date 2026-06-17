@@ -1,0 +1,34 @@
+edit slide X
+compare with other model: transformer and GRU, TCN
+có thể kiểm định mô hình này hoạt động tốt trên găng tay khi hoạt động thực tế không ?
+can validate this model operate in the good way when perform it in realtime?
+how to validate dataset is quality? 
+note slide X
+re run finding hyper parameter x
+draw it in a plot, find the most optimize point x
+avoid action loop when demo.
+note
+128 HAR: 1551317us
+96 HAR: 1153667us
+64 HAR: 850000us
+32 HAR: 650000us
+16 HAR: 565000us
+8 HAR: 540000
+
+128SLR:180000us
+96SRL:130000us
+64SRL:93000us
+32SRL:63000us
+16SRL:55000us
+8SRL:52000us
+
+kha nang mo rong len 300 ki hieu
+128SLR
+591.84 KB |       203.27 KB | parameter 132,380
+96SLR
+402.87 KB |       156.11 KB | parameter 84,732
+64SLR
+256.87 KB |       119.23 KB | parameter 47,324
+32SLR
+150.87 KB |        92.36 KB | parameter 20,156
+
