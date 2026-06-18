@@ -32,3 +32,11 @@ kha nang mo rong len 300 ki hieu
 32SLR
 150.87 KB |        92.36 KB | parameter 20,156
 
+https://www.hackster.io/mjrobot/temperature-prediction-using-a-tinyml-lstm-model-264029
+
+
+glove for capture motion https://www.geeky-gadgets.com/vr-gloves-10-05-2021/
+
+commercial glove
+https://www.brightsignglove.com/
+https://min.news/en/tech/ba795e1767c6aae860e2bf489fd44583.html

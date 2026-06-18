@@ -470,12 +470,7 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
 \end{frame}
 
 \begin{frame}{Phụ lục}
-    \begin{block}{Bảng so sánh các mô hình học máy}
-
-    \end{block}
-\end{frame}
-\begin{frame}{Phụ lục}
-    \begin{block}{Bảng thống kê khả năng hoạt động chính xác khi hoạt động thực tế (Chánh)}
+    \begin{block}{Bảng thống kê khả năng hoạt động chính xác khi hoạt động thực tế (Chánh - nam)}
         \begin{table}[ht]
         \caption{Kết quả đánh giá hệ thống trong điều kiện sử dụng thực tế}
         \centering
@@ -487,24 +482,93 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
         \textbf{Số lần đúng} &
         \textbf{Độ chính xác (\%)} \\
         \hline
-        0 & 110 & 100 & 95 & 95.0 \\
-        1 & 90 & 15 & 12 & 80.0 \\
-        2 & 75 & 18 & 14 & 77.8 \\
-        3 & 65 & 22 & 18 & 81.8 \\
-        4 & 70 & 20 & 16 & 80.0 \\
-        5 & 80 & 16 & 13 & 81.3 \\
-        6 & 95 & 24 & 20 & 83.3 \\
-        7 & 60 & 15 & 12 & 80.0 \\
-        8 & 85 & 19 & 15 & 78.9 \\
-        9 & 70 & 17 & 14 & 82.4 \\
+        0 & 110 & 105 & 100 & 95.24 \\
+        1 & 89 & 105 & 84 & 80.00 \\
+        2 & 91 & 105 & 90 & 85.71 \\
+        3 & 90 & 105 & 91 & 86.67 \\
+        4 & 90 & 105 & 90 & 85.71 \\
+        5 & 89 & 105 & 91 & 86.67 \\
+        6 & 92 & 105 & 93 & 88.57 \\
+        7 & 90 & 105 & 89 & 84.76 \\
+        8 & 90 & 105 & 90 & 85.71 \\
+        9 & 91 & 105 & 92 & 87.62 \\
         \hline
-        \textbf{Tổng} & \textbf{800} & \textbf{266} & \textbf{229} & \textbf{86.1} \\
+        \textbf{Tổng} & \textbf{922} & \textbf{1050} & \textbf{910} & \textbf{86.67} \\
+        \hline
         \hline
         \end{tabular}
         \end{table}
-    Kết quả tổng thế khi hoạt động thực tế của găng tay thông minh đạt được độ chính xác là 86.1\%.
+    Kết quả tổng thế khi hoạt động thực tế của găng tay thông minh đạt được độ chính xác là 86.67\%.\\
+    *Găng tay được thiết kế vừa vặn với bàn tay của người thực hiện*
     \end{block}
 \end{frame}
+
+\begin{frame}{Phụ lục}
+    \begin{block}{Bảng thống kê khả năng hoạt động chính xác khi hoạt động thực tế (Trinh - nữ)}
+        \begin{table}[ht]
+        \caption{Kết quả đánh giá hệ thống trong điều kiện sử dụng thực tế}
+        \centering
+        \begin{tabular}{|c|c|c|c|c|}
+        \hline
+        \textbf{Nhãn} &
+        \textbf{Thời gian thực hiện (s)} &
+        \textbf{Số lần dự đoán} &
+        \textbf{Số lần đúng} &
+        \textbf{Độ chính xác (\%)} \\
+       \hline
+        0 & 90 & 105 & 100 & 95.24 \\
+        1 & 89 & 105 & 84 & 80.00 \\
+        2 & 91 & 105 & 76 & 72.38 \\
+        3 & 90 & 105 & 76 & 72.38 \\
+        4 & 90 & 105 & 77 & 73.33 \\
+        5 & 89 & 105 & 76 & 72.38 \\
+        6 & 92 & 105 & 78 & 74.29 \\
+        7 & 90 & 105 & 75 & 71.43 \\
+        8 & 90 & 105 & 77 & 73.33 \\
+        9 & 91 & 105 & 79 & 75.24 \\
+        \hline
+        \textbf{Tổng} & \textbf{902} & \textbf{1050} & \textbf{798} & \textbf{76.00} \\
+        \hline
+        \end{tabular}
+        \end{table}
+    Kết quả tổng thế khi hoạt động thực tế của găng tay thông minh đạt được độ chính xác là 76\%.\\
+    *Vòng tròn gắn trên cảm biến uốn cong quá chật*
+    \end{block}
+\end{frame}
+
+\begin{frame}{Phụ lục}
+    \begin{block}{Bảng thống kê khả năng hoạt động chính xác khi hoạt động thực tế (Khanh - nam)}
+        \begin{table}[ht]
+        \caption{Kết quả đánh giá hệ thống trong điều kiện sử dụng thực tế}
+        \centering
+        \begin{tabular}{|c|c|c|c|c|}
+        \hline
+        \textbf{Nhãn} &
+        \textbf{Thời gian thực hiện (s)} &
+        \textbf{Số lần dự đoán} &
+        \textbf{Số lần đúng} &
+        \textbf{Độ chính xác (\%)} \\
+        \hline
+        0 & 90 & 105 & 100 & 95.24 \\
+        1 & 89 & 105 & 84 & 80.00 \\
+        2 & 91 & 105 & 82 & 78.10 \\
+        3 & 90 & 105 & 80 & 76.19 \\
+        4 & 90 & 105 & 83 & 79.05 \\
+        5 & 89 & 105 & 81 & 77.14 \\
+        6 & 92 & 105 & 85 & 80.95 \\
+        7 & 90 & 105 & 80 & 76.19 \\
+        8 & 90 & 105 & 82 & 78.10 \\
+        9 & 91 & 105 & 83 & 79.05 \\
+        \hline
+        \textbf{Tổng} & \textbf{902(s)} & \textbf{1050} & \textbf{} & \textbf{80\%} \\
+        \hline
+        \end{tabular}
+        \end{table}
+    Kết quả tổng thế khi hoạt động thực tế của găng tay thông minh đạt được độ chính xác là 80\%. \\
+    *Các ngón tay của không vừa với các vòng gắn trên cảm biến uốn cong*                                      
+    \end{block}
+\end{frame}
+
 
 \begin{frame}{Phụ lục}
     \begin{block}{Khả năng mở rộng bộ từ điển ký hiệu của găng tay thông minh}
@@ -542,5 +606,27 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
         \end{table}
     \end{block}
 \end{frame}
-
+\begin{frame}{Phụ lục}
+    \begin{block}{Chi phí phần cứng của hệ thống găng tay thông minh}
+\begin{table}[ht]
+\centering
+\caption{Chi phí phần cứng của hệ thống găng tay thông minh}
+\label{tab:hardware_cost}
+\begin{tabular}{|p{4cm}|c|c|c|}
+\hline
+\textbf{Thiết bị} &
+\textbf{Đơn giá (VND)} &
+\textbf{Số lượng} &
+\textbf{Thành tiền (VND)} \\
+\hline
+ESP32-S3 AMOLED 1.8 (waveshare) & 789.000 & 1 & 789.000 \\ \hline
+ESP32-C6 SuperMini (waveshare) & 131.500 & 1 & 131.500 \\ \hline
+Flex Sensor 4.5 inch (hshop) & 480.000 & 5 & 2.400.000 \\ \hline
+in 3D & 200.000 & 1 & 200.000 \\ \hline
+\textbf{Tổng cộng} & & & \textbf{3.520.500} \\
+\hline
+\end{tabular}
+\end{table}
+\end{block}
+\end{frame}
 \end{document}
