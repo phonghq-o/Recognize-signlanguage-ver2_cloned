@@ -168,31 +168,6 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
 \end{frame}
 
 
-% \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
-%     \begin{block}{Nạp mô hình lên ESP32S3 và đánh giá hiệu năng suy luận}
-%         \begin{figure}
-%             \includegraphics[width=0.4\textwidth]{../img/install_pipeline.png}
-%             \caption{Quy trình nạp mô hình C-LSTM đã được tối ưu hóa bằng kỹ thuật QAT lên ESP32S3}
-%         \end{figure}
-%     \end{block}
-%     \begin{block}{Kết quả backtest và hiệu năng suy luận trên ESP32S3}
-%         \begin{table}[htbp]
-%         \caption{ESP32S3 Backtest and Inference performance}
-%         \centering
-%         \footnotesize 
-%         \begin{tabular}{|l|c|c|c|c|}
-%         \hline
-%         Cấu hình & Accuracy & Inference Time & Parameter & Model size (KB) \\
-%         \hline
-%         16 CNN filters - 64 LSTM units  & 87.85\% & 860ms & 27,702 & 268.9 \\ 
-%         16 CNN filters - 96 LSTM units  & 93.48\% & 1,150ms & 55,702 & 293.1 \\
-%         % 16 CNN filters - 128 LSTM units*  & 93.77\% & 2,100ms & 93,942 & 330.77 \\
-%         \hline
-%         \end{tabular}
-%         \end{table}
-  
-%     \end{block}
-% \end{frame}
 
 \begin{frame}{2. Thiết kế và tối ưu mô hình học máy C-LSTM trên vi điều khiển}
     \begin{block}{Thông tin thêm về hiệu năng của mô hình}
@@ -325,13 +300,25 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         \end{table}
     \end{block}
 \end{frame}
+
 \begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
-    \begin{block}{ Mạng CNN + LSTM sau khi áp dụng quy trình tối ưu hóa}
+    \begin{block}{Mạng CNN + LSTM được áp dụng quy trình tối ưu hóa}
+        \begin{figure}
+            \includegraphics[width=1\textwidth]{../img/model_SLR.png}
+            \caption{Mô hình được dùng để tìm kiếm cấu hình tốt nhất trên bộ dữ liệu găng tay thông minh}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
+    \begin{block}{So sánh mô hình}
         \begin{figure}
             \includegraphics[width=1\textwidth]{../img/compare_C_LSTM_model_SLR.png}
             \caption{Kết quả sau khi áp dụng quy trình tối ưu hóa mô hình học máy C-LSTM trên bộ dữ liệu găng tay thông minh}
         \end{figure}
     \end{block}
+\end{frame}
+\begin{frame}{5. Huấn luyện mô hình học máy trên bộ dữ liệu găng tay thông minh}
     \begin{block}{ Mạng CNN + LSTM sau khi áp dụng quy trình tối ưu hóa}
         Bộ mô hình tốt nhất sau khi được tối ưu bằng HPO và QAT:
         \begin{table}[htbp]
@@ -349,12 +336,7 @@ găng tay thông minh nhận diện ngôn ngữ ký hiệu}
         \end{tabular}
         \end{table}
     \end{block}
-
-  
-    \end{block}
-
 \end{frame}
-
 \section{Kết Quả Thực Nghiệm}
 \begin{frame}{6. Kết Quả Thực Nghiệm \& Đánh Giá}
     \begin{block}{Kết quả huấn luyện trên bộ dữ liệu ngôn ngữ ký hiệu}
@@ -462,6 +444,103 @@ Bảng kết quả đánh giá mô hình C-LSTM trên bộ dữ liệu ngôn ng�
         \vspace{0.6cm}
         \small \\ \textbf{Liên hệ:} vmchanh.sdh242@hcmut.edu.vn - chanhcei@gmail.com \\ \textbf{Phòng Thí Nghiệm:} ACLAB - TRƯỜNG ĐẠI HỌC BÁCH KHOA TP.HCM
     \end{center}
+\end{frame}
+\begin{frame}{Phụ lục}
+    \begin{block}{Minh chứng bài báo khoa học đã công bố}
+        \begin{figure}
+            \centering
+            \includegraphics[width=0.7\textwidth]{../img/ICIT2025_published.png}
+            \caption{Paper has been published at The Fourth International Conference on Intelligence of Things 2025}
+        \end{figure}
+    \end{block}
+\end{frame}
+\begin{frame}{Phụ lục}
+    \begin{block}{Minh chứng các bài báo khoa học được chấp nhận trình bày}
+        \begin{figure}
+            \centering
+            \includegraphics[width=0.5\textwidth]{../img/SAS_mail_accepted.png}
+            \caption{Paper has been accepted to be presented at IEEE Sensors Applications Symposium 2026}
+        \end{figure}
+        \begin{figure}
+            \centering
+            \includegraphics[width=0.5\textwidth]{../img/IAAA_mail_accepted.png}
+            \caption{Paper has been accepted to be presented at The 2nd International Conference on Intelligent Aerial Access and Applications 2026}
+        \end{figure}
+    \end{block}
+\end{frame}
+
+\begin{frame}{Phụ lục}
+    \begin{block}{Bảng so sánh các mô hình học máy}
+
+    \end{block}
+\end{frame}
+\begin{frame}{Phụ lục}
+    \begin{block}{Bảng thống kê khả năng hoạt động chính xác khi hoạt động thực tế (Chánh)}
+        \begin{table}[ht]
+        \caption{Kết quả đánh giá hệ thống trong điều kiện sử dụng thực tế}
+        \centering
+        \begin{tabular}{|c|c|c|c|c|}
+        \hline
+        \textbf{Nhãn} &
+        \textbf{Thời gian thực hiện (s)} &
+        \textbf{Số lần dự đoán} &
+        \textbf{Số lần đúng} &
+        \textbf{Độ chính xác (\%)} \\
+        \hline
+        0 & 110 & 100 & 95 & 95.0 \\
+        1 & 90 & 15 & 12 & 80.0 \\
+        2 & 75 & 18 & 14 & 77.8 \\
+        3 & 65 & 22 & 18 & 81.8 \\
+        4 & 70 & 20 & 16 & 80.0 \\
+        5 & 80 & 16 & 13 & 81.3 \\
+        6 & 95 & 24 & 20 & 83.3 \\
+        7 & 60 & 15 & 12 & 80.0 \\
+        8 & 85 & 19 & 15 & 78.9 \\
+        9 & 70 & 17 & 14 & 82.4 \\
+        \hline
+        \textbf{Tổng} & \textbf{800} & \textbf{266} & \textbf{229} & \textbf{86.1} \\
+        \hline
+        \end{tabular}
+        \end{table}
+    Kết quả tổng thế khi hoạt động thực tế của găng tay thông minh đạt được độ chính xác là 86.1\%.
+    \end{block}
+\end{frame}
+
+\begin{frame}{Phụ lục}
+    \begin{block}{Khả năng mở rộng bộ từ điển ký hiệu của găng tay thông minh}
+        \begin{table}[htbp]
+        \caption{Khả năng mở rộng đến 300 từ khác nhau của mô hình C-LSTM sau khi được tối ưu hóa bằng kỹ thuật QAT}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|c|}
+        \hline
+        Cấu hình  & Parameter & Model size (KB) \\
+        \hline
+        16 CNN filters - 32 LSTM units   & 20,156 &  92.36 KB \\
+        16 CNN filters - 64 LSTM units   & 47,324 & 119.23 KB \\ 
+        16 CNN filters - 96 LSTM units  & 84,732 & 156.11 KB \\ 
+        16 CNN filters - 128 LSTM units  & 132,380 & 203.27 KB \\
+        \hline
+        \end{tabular}
+        \end{table}
+    \end{block}
+\end{frame}
+\begin{frame}{Phụ lục}
+    \begin{block}{Cấu hình máy tính dùng để huấn luyện mô hình học máy}
+
+        \begin{table}[htbp]
+        \caption{Cấu hình máy tính dùng để huấn luyện mô hình học máy}
+        \centering
+        \footnotesize 
+        \begin{tabular}{|l|c|}
+        \hline
+        Processor   & 11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz (2.60 GHz) \\
+        Installed RAM & 16,0 GB\\
+        Graphics card & NVIDIA GeForce GTX 1660 SUPER (6 GB) \\
+        \hline
+        \end{tabular}
+        \end{table}
+    \end{block}
 \end{frame}
 
 \end{document}
