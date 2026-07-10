@@ -13,7 +13,7 @@
 #include "driver/uart.h"
 #include "led_strip.h"
 const static char *TAG = "ADC_APP";
-\\\ DOWNLOAD ALL NECESSARY COMPONENTS FROM ESPRESSIF GITHUB REPO AND ADD THEM TO THE PROJECT
+// DOWNLOAD ALL NECESSARY COMPONENTS FROM ESPRESSIF GITHUB REPO AND ADD THEM TO THE PROJECT
 /*---------------------------------------------------------------
     ADC General Macros
 ---------------------------------------------------------------*/

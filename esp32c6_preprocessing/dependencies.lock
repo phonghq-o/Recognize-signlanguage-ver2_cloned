@@ -2,27 +2,23 @@ dependencies:
   cmd_nvs:
     dependencies: []
     source:
-      path: 
-        C:\Espressif\frameworks\esp-idf-v5.3.1\examples\system\console\advanced\components\cmd_nvs
+      path: C:\Espressif\frameworks\esp-idf-v5.2\examples\system\console\advanced\components\cmd_nvs
       type: local
     version: '*'
   cmd_system:
     dependencies: []
     source:
-      path: 
-        C:\Espressif\frameworks\esp-idf-v5.3.1\examples\system\console\advanced\components\cmd_system
+      path: C:\Espressif\frameworks\esp-idf-v5.2\examples\system\console\advanced\components\cmd_system
       type: local
     version: '*'
   cmd_wifi:
     dependencies: []
     source:
-      path: 
-        C:\Espressif\frameworks\esp-idf-v5.3.1\examples\system\console\advanced\components\cmd_wifi
+      path: C:\Espressif\frameworks\esp-idf-v5.2\examples\system\console\advanced\components\cmd_wifi
       type: local
     version: '*'
   espressif/led_strip:
-    component_hash: 
-      28621486f77229aaf81c71f5e15d6fbf36c2949cf11094e07090593e659e7639
+    component_hash: 28621486f77229aaf81c71f5e15d6fbf36c2949cf11094e07090593e659e7639
     dependencies:
     - name: idf
       require: private
@@ -34,7 +30,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.3.1
+    version: 5.2.7
 direct_dependencies:
 - cmd_nvs
 - cmd_system
