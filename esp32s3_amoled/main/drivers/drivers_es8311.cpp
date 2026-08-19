@@ -54,6 +54,12 @@ bool audio_codec_driver_init(const AudioCodecConfig *cfg) {
         return false;
     }
 
+    if (cfg->mic_gain <= ES8311_MIC_GAIN_MIN ||
+        cfg->mic_gain >= ES8311_MIC_GAIN_MAX) {
+        ESP_LOGE(TAG, "invalid microphone gain enum value: %d", (int)cfg->mic_gain);
+        return false;
+    }
+
     if (cfg->enable_power_amp) {
         gpio_config_t pa_cfg = {};
         pa_cfg.intr_type = GPIO_INTR_DISABLE;
@@ -201,6 +207,23 @@ bool audio_codec_driver_echo_once(size_t buffer_size, TickType_t timeout_ticks) 
 
     free(mic_data);
     return bytes_read == bytes_write;
+}
+
+bool audio_codec_driver_read_pcm(void *buffer,
+                                 size_t buffer_size,
+                                 size_t *bytes_read,
+                                 TickType_t timeout_ticks) {
+    if (!s_initialized || buffer == nullptr || buffer_size == 0 || bytes_read == nullptr) {
+        return false;
+    }
+    *bytes_read = 0;
+    const esp_err_t result = i2s_channel_read(
+        s_rx_handle, buffer, buffer_size, bytes_read, timeout_ticks);
+    if (result != ESP_OK && result != ESP_ERR_TIMEOUT) {
+        ESP_LOGE(TAG, "i2s microphone read failed: %s", esp_err_to_name(result));
+        return false;
+    }
+    return *bytes_read > 0;
 }
 
 bool audio_codec_driver_preload_pcm(const uint8_t *pcm_data, size_t pcm_size, size_t *bytes_preloaded) {

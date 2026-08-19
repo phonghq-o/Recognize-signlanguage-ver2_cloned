@@ -1,0 +1,592 @@
+#include "services_wifi.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+#include "esp_event.h"
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_random.h"
+#include "esp_sntp.h"
+#include "esp_system.h"
+#include "esp_wifi.h"
+#include "freertos/event_groups.h"
+#include "freertos/task.h"
+#include "lwip/inet.h"
+#include "lwip/sockets.h"
+#include "nvs.h"
+#include "services_lcd.h"
+
+namespace {
+
+static const char *TAG = "AURA_WIFI";
+static constexpr EventBits_t CONNECTED_BIT = BIT0;
+static constexpr EventBits_t CONFIGURED_BIT = BIT1;
+static constexpr uint32_t DEFAULT_CONNECT_TIMEOUT_MS = 15000;
+static constexpr const char *DEFAULT_PORTAL_PASSWORD = "AURA-2026";
+static constexpr size_t DNS_PACKET_MAX = 512;
+
+static WifiServiceConfig s_cfg = {};
+static WifiServiceStatus s_status = {};
+static EventGroupHandle_t s_events = nullptr;
+static SemaphoreHandle_t s_mutex = nullptr;
+static TaskHandle_t s_dns_task = nullptr;
+static httpd_handle_t s_httpd = nullptr;
+static esp_netif_t *s_sta_netif = nullptr;
+static esp_netif_t *s_ap_netif = nullptr;
+static bool s_started = false;
+static bool s_enabled = false;
+static bool s_have_credentials = false;
+static uint8_t s_retry_count = 0;
+static char s_saved_ssid[33] = {};
+static char s_saved_password[65] = {};
+static char s_portal_password[65] = {};
+static char s_device_id[24] = {};
+static char s_device_secret[65] = {};
+
+static void post_wifi_event(WifiServiceState state, const char *text)
+{
+    ChatUiEvent event = {};
+    event.type = CHAT_UI_EVENT_WIFI;
+    event.state = state == WIFI_SERVICE_CONNECTED ? CHAT_UI_READY : CHAT_UI_OFFLINE;
+    strlcpy(event.text, text != nullptr ? text : "Wi-Fi --", sizeof(event.text));
+    lcd_service_post_chat_event(&event);
+}
+
+static void set_state(WifiServiceState state)
+{
+    if (s_mutex != nullptr) {
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+    }
+    s_status.state = state;
+    if (s_mutex != nullptr) {
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+static bool nvs_load_string(const char *name_space, const char *key, char *out, size_t out_len)
+{
+    nvs_handle_t handle = 0;
+    if (nvs_open(name_space, NVS_READONLY, &handle) != ESP_OK) {
+        return false;
+    }
+    size_t required = out_len;
+    const esp_err_t err = nvs_get_str(handle, key, out, &required);
+    nvs_close(handle);
+    return err == ESP_OK && out[0] != '\0';
+}
+
+static bool nvs_save_credentials(const char *ssid, const char *password)
+{
+    nvs_handle_t handle = 0;
+    if (nvs_open("aura_wifi", NVS_READWRITE, &handle) != ESP_OK) {
+        return false;
+    }
+    esp_err_t err = nvs_set_str(handle, "ssid", ssid);
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, "password", password);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err == ESP_OK;
+}
+
+static void ensure_device_identity(const char *configured_secret)
+{
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(s_device_id,
+             sizeof(s_device_id),
+             "AURA-%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    snprintf(s_status.setup_ssid,
+             sizeof(s_status.setup_ssid),
+             "AURA-SETUP-%02X%02X",
+             mac[4], mac[5]);
+
+    if (configured_secret != nullptr && configured_secret[0] != '\0') {
+        strlcpy(s_device_secret, configured_secret, sizeof(s_device_secret));
+        return;
+    }
+    if (nvs_load_string("aura_auth", "secret", s_device_secret, sizeof(s_device_secret))) {
+        return;
+    }
+
+    static const char hex[] = "0123456789abcdef";
+    uint8_t random_bytes[32] = {};
+    esp_fill_random(random_bytes, sizeof(random_bytes));
+    for (size_t i = 0; i < sizeof(random_bytes); ++i) {
+        s_device_secret[i * 2] = hex[random_bytes[i] >> 4];
+        s_device_secret[i * 2 + 1] = hex[random_bytes[i] & 0x0f];
+    }
+    s_device_secret[64] = '\0';
+
+    nvs_handle_t handle = 0;
+    if (nvs_open("aura_auth", NVS_READWRITE, &handle) == ESP_OK) {
+        nvs_set_str(handle, "secret", s_device_secret);
+        nvs_commit(handle);
+        nvs_close(handle);
+    }
+    ESP_LOGW(TAG, "Generated new device signing secret; register device id %s with the backend", s_device_id);
+}
+
+static void start_time_sync()
+{
+    if (esp_sntp_enabled()) {
+        return;
+    }
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, const_cast<char *>("pool.ntp.org"));
+    esp_sntp_init();
+}
+
+static void url_decode(char *value)
+{
+    char *read = value;
+    char *write = value;
+    while (*read != '\0') {
+        if (*read == '+') {
+            *write++ = ' ';
+            ++read;
+        } else if (*read == '%' && read[1] != '\0' && read[2] != '\0') {
+            unsigned int decoded = 0;
+            if (sscanf(read + 1, "%2x", &decoded) == 1) {
+                *write++ = static_cast<char>(decoded);
+                read += 3;
+            } else {
+                *write++ = *read++;
+            }
+        } else {
+            *write++ = *read++;
+        }
+    }
+    *write = '\0';
+}
+
+static bool form_value(char *body, const char *key, char *out, size_t out_len)
+{
+    const size_t key_len = strlen(key);
+    char *cursor = body;
+    while (cursor != nullptr && *cursor != '\0') {
+        char *next = strchr(cursor, '&');
+        if (next != nullptr) {
+            *next = '\0';
+        }
+        if (strncmp(cursor, key, key_len) == 0 && cursor[key_len] == '=') {
+            strlcpy(out, cursor + key_len + 1, out_len);
+            url_decode(out);
+            return true;
+        }
+        cursor = next != nullptr ? next + 1 : nullptr;
+    }
+    return false;
+}
+
+static esp_err_t portal_get_handler(httpd_req_t *request)
+{
+    static const char page[] =
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width'>"
+        "<title>AURA setup</title><style>body{font:18px system-ui;max-width:420px;margin:40px auto;"
+        "padding:20px;background:#0d1117;color:#f0f6fc}input,button{box-sizing:border-box;width:100%;"
+        "padding:14px;margin:8px 0;border-radius:10px;border:1px solid #30363d;background:#161b22;"
+        "color:#f0f6fc}button{background:#1f6feb}</style></head><body><h1>AURA Wi-Fi</h1>"
+        "<p>Connect the device to a 2.4 GHz network.</p><form method='post' action='/configure'>"
+        "<label>Network name</label><input name='ssid' maxlength='32' required>"
+        "<label>Password</label><input type='password' name='password' maxlength='64'>"
+        "<button type='submit'>Connect</button></form></body></html>";
+    httpd_resp_set_type(request, "text/html");
+    return httpd_resp_send(request, page, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t portal_post_handler(httpd_req_t *request)
+{
+    // SSID/password bytes may expand to three characters each when URL
+    // encoded. Keep enough room for the maximum form values plus field names.
+    constexpr size_t FORM_BODY_CAPACITY = 384;
+    if (request->content_len <= 0 ||
+        request->content_len >= static_cast<int>(FORM_BODY_CAPACITY)) {
+        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid form");
+        return ESP_FAIL;
+    }
+
+    char body[FORM_BODY_CAPACITY] = {};
+    int received = 0;
+    while (received < request->content_len) {
+        const int result = httpd_req_recv(request,
+                                          body + received,
+                                          request->content_len - received);
+        if (result <= 0) {
+            httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Read failed");
+            return ESP_FAIL;
+        }
+        received += result;
+    }
+
+    char ssid[33] = {};
+    char password[65] = {};
+    char parse_copy[FORM_BODY_CAPACITY] = {};
+    strlcpy(parse_copy, body, sizeof(parse_copy));
+    if (!form_value(parse_copy, "ssid", ssid, sizeof(ssid))) {
+        httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "SSID required");
+        return ESP_FAIL;
+    }
+    strlcpy(parse_copy, body, sizeof(parse_copy));
+    form_value(parse_copy, "password", password, sizeof(password));
+
+    if (!nvs_save_credentials(ssid, password)) {
+        httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Save failed");
+        return ESP_FAIL;
+    }
+    strlcpy(s_saved_ssid, ssid, sizeof(s_saved_ssid));
+    strlcpy(s_saved_password, password, sizeof(s_saved_password));
+    s_have_credentials = true;
+    xEventGroupSetBits(s_events, CONFIGURED_BIT);
+
+    static const char success[] =
+        "<!doctype html><html><meta name='viewport' content='width=device-width'>"
+        "<body style='font:18px system-ui;background:#0d1117;color:#f0f6fc;padding:30px'>"
+        "<h1>Saved</h1><p>AURA is connecting. You can close this page.</p></body></html>";
+    httpd_resp_set_type(request, "text/html");
+    return httpd_resp_send(request, success, HTTPD_RESP_USE_STRLEN);
+}
+
+static void dns_task(void *)
+{
+    const int socket_fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
+    if (socket_fd < 0) {
+        s_dns_task = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(53);
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(socket_fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) < 0) {
+        close(socket_fd);
+        s_dns_task = nullptr;
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
+    setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    uint8_t packet[DNS_PACKET_MAX] = {};
+    while (s_status.state == WIFI_SERVICE_PROVISIONING) {
+        sockaddr_in source = {};
+        socklen_t source_len = sizeof(source);
+        const int length = recvfrom(socket_fd,
+                                    packet,
+                                    sizeof(packet) - 16,
+                                    0,
+                                    reinterpret_cast<sockaddr *>(&source),
+                                    &source_len);
+        if (length < 12) {
+            continue;
+        }
+        packet[2] = 0x81;
+        packet[3] = 0x80;
+        packet[6] = 0x00;
+        packet[7] = 0x01;
+        size_t out = static_cast<size_t>(length);
+        const uint8_t answer[] = {
+            0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x3c, 0x00, 0x04,
+            192, 168, 4, 1,
+        };
+        memcpy(packet + out, answer, sizeof(answer));
+        out += sizeof(answer);
+        sendto(socket_fd,
+               packet,
+               out,
+               0,
+               reinterpret_cast<sockaddr *>(&source),
+               source_len);
+    }
+    close(socket_fd);
+    s_dns_task = nullptr;
+    vTaskDelete(nullptr);
+}
+
+static bool start_portal()
+{
+    if (s_httpd == nullptr) {
+        httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+        config.uri_match_fn = httpd_uri_match_wildcard;
+        if (httpd_start(&s_httpd, &config) != ESP_OK) {
+            return false;
+        }
+        httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = portal_get_handler, .user_ctx = nullptr};
+        httpd_uri_t configure = {.uri = "/configure", .method = HTTP_POST, .handler = portal_post_handler, .user_ctx = nullptr};
+        httpd_uri_t wildcard = {.uri = "/*", .method = HTTP_GET, .handler = portal_get_handler, .user_ctx = nullptr};
+        httpd_register_uri_handler(s_httpd, &root);
+        httpd_register_uri_handler(s_httpd, &configure);
+        httpd_register_uri_handler(s_httpd, &wildcard);
+    }
+    if (s_dns_task == nullptr) {
+        xTaskCreate(dns_task, "aura_dns", 3072, nullptr, 3, &s_dns_task);
+    }
+    return true;
+}
+
+static void stop_portal()
+{
+    if (s_httpd != nullptr) {
+        httpd_stop(s_httpd);
+        s_httpd = nullptr;
+    }
+}
+
+static bool configure_station()
+{
+    if (!s_have_credentials) {
+        return false;
+    }
+    wifi_config_t station = {};
+    strlcpy(reinterpret_cast<char *>(station.sta.ssid), s_saved_ssid, sizeof(station.sta.ssid));
+    strlcpy(reinterpret_cast<char *>(station.sta.password), s_saved_password, sizeof(station.sta.password));
+    station.sta.threshold.authmode = s_saved_password[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    station.sta.pmf_cfg.capable = true;
+    return esp_wifi_set_config(WIFI_IF_STA, &station) == ESP_OK;
+}
+
+static void wifi_event_handler(void *, esp_event_base_t base, int32_t event_id, void *event_data)
+{
+    if (base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+        xEventGroupClearBits(s_events, CONNECTED_BIT);
+        set_state(WIFI_SERVICE_CONNECTING);
+        post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
+        if (s_enabled && s_have_credentials && s_retry_count < 5) {
+            ++s_retry_count;
+            esp_wifi_connect();
+        } else if (s_enabled) {
+            wifi_service_start_provisioning();
+        }
+    } else if (base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        const auto *event = static_cast<ip_event_got_ip_t *>(event_data);
+        s_retry_count = 0;
+        xEventGroupSetBits(s_events, CONNECTED_BIT);
+        set_state(WIFI_SERVICE_CONNECTED);
+        snprintf(s_status.ip, sizeof(s_status.ip), IPSTR, IP2STR(&event->ip_info.ip));
+        strlcpy(s_status.ssid, s_saved_ssid, sizeof(s_status.ssid));
+        stop_portal();
+        esp_wifi_set_mode(WIFI_MODE_STA);
+        start_time_sync();
+        post_wifi_event(WIFI_SERVICE_CONNECTED, "Wi-Fi OK");
+        ESP_LOGI(TAG, "Connected to %s at %s", s_saved_ssid, s_status.ip);
+    }
+}
+
+static void wifi_control_task(void *)
+{
+    while (true) {
+        xEventGroupWaitBits(s_events,
+                            CONFIGURED_BIT,
+                            pdTRUE,
+                            pdFALSE,
+                            portMAX_DELAY);
+        if (!s_enabled || !s_have_credentials) {
+            continue;
+        }
+        configure_station();
+        set_state(WIFI_SERVICE_CONNECTING);
+        post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
+        esp_wifi_connect();
+    }
+}
+
+}  // namespace
+
+bool wifi_service_start(const WifiServiceConfig *cfg)
+{
+    if (s_started) {
+        return true;
+    }
+    s_cfg.connect_timeout_ms = cfg != nullptr && cfg->connect_timeout_ms > 0
+                                   ? cfg->connect_timeout_ms
+                                   : DEFAULT_CONNECT_TIMEOUT_MS;
+    s_cfg.task_stack_bytes = cfg != nullptr && cfg->task_stack_bytes > 0 ? cfg->task_stack_bytes : 4096;
+    s_cfg.task_priority = cfg != nullptr && cfg->task_priority > 0 ? cfg->task_priority : 4;
+    strlcpy(s_portal_password,
+            cfg != nullptr && cfg->portal_password != nullptr && cfg->portal_password[0] != '\0'
+                ? cfg->portal_password
+                : DEFAULT_PORTAL_PASSWORD,
+            sizeof(s_portal_password));
+
+    s_events = xEventGroupCreate();
+    s_mutex = xSemaphoreCreateMutex();
+    if (s_events == nullptr || s_mutex == nullptr) {
+        return false;
+    }
+
+    ensure_device_identity(cfg != nullptr ? cfg->device_secret : nullptr);
+    s_have_credentials =
+        nvs_load_string("aura_wifi", "ssid", s_saved_ssid, sizeof(s_saved_ssid));
+    if (s_have_credentials) {
+        nvs_load_string("aura_wifi", "password", s_saved_password, sizeof(s_saved_password));
+    }
+
+    ESP_ERROR_CHECK(esp_netif_init());
+    esp_err_t event_loop_result = esp_event_loop_create_default();
+    if (event_loop_result != ESP_OK && event_loop_result != ESP_ERR_INVALID_STATE) {
+        return false;
+    }
+    s_sta_netif = esp_netif_create_default_wifi_sta();
+    s_ap_netif = esp_netif_create_default_wifi_ap();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    if (esp_wifi_init(&init) != ESP_OK) {
+        return false;
+    }
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, nullptr);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+
+    if (xTaskCreate(wifi_control_task,
+                    "wifi_control",
+                    s_cfg.task_stack_bytes,
+                    nullptr,
+                    s_cfg.task_priority,
+                    nullptr) != pdPASS) {
+        return false;
+    }
+    s_started = true;
+    return true;
+}
+
+bool wifi_service_set_enabled(bool enabled)
+{
+    if (!s_started) {
+        return false;
+    }
+    if (enabled == s_enabled) {
+        return true;
+    }
+    s_enabled = enabled;
+    if (!enabled) {
+        stop_portal();
+        xEventGroupClearBits(s_events, CONNECTED_BIT);
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+        set_state(WIFI_SERVICE_DISABLED);
+        post_wifi_event(WIFI_SERVICE_DISABLED, "Wi-Fi off");
+        return true;
+    }
+
+    const wifi_mode_t mode = s_have_credentials ? WIFI_MODE_STA : WIFI_MODE_APSTA;
+    esp_wifi_set_mode(mode);
+    if (esp_wifi_start() != ESP_OK) {
+        set_state(WIFI_SERVICE_ERROR);
+        return false;
+    }
+    return s_have_credentials ? wifi_service_reconnect() : wifi_service_start_provisioning();
+}
+
+bool wifi_service_wait_connected(TickType_t timeout)
+{
+    if (s_events == nullptr) {
+        return false;
+    }
+    const EventBits_t bits = xEventGroupWaitBits(s_events,
+                                                 CONNECTED_BIT,
+                                                 pdFALSE,
+                                                 pdTRUE,
+                                                 timeout);
+    return (bits & CONNECTED_BIT) != 0;
+}
+
+bool wifi_service_get_status(WifiServiceStatus *out_status)
+{
+    if (out_status == nullptr || s_mutex == nullptr) {
+        return false;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    *out_status = s_status;
+    xSemaphoreGive(s_mutex);
+    if (out_status->state == WIFI_SERVICE_CONNECTED) {
+        wifi_ap_record_t ap = {};
+        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+            out_status->rssi = ap.rssi;
+        }
+    }
+    return true;
+}
+
+bool wifi_service_reconnect(void)
+{
+    if (!s_enabled || !s_have_credentials) {
+        return false;
+    }
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    configure_station();
+    s_retry_count = 0;
+    set_state(WIFI_SERVICE_CONNECTING);
+    post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
+    return esp_wifi_connect() == ESP_OK;
+}
+
+bool wifi_service_forget_network(void)
+{
+    nvs_handle_t handle = 0;
+    if (nvs_open("aura_wifi", NVS_READWRITE, &handle) == ESP_OK) {
+        nvs_erase_all(handle);
+        nvs_commit(handle);
+        nvs_close(handle);
+    }
+    s_saved_ssid[0] = '\0';
+    s_saved_password[0] = '\0';
+    s_have_credentials = false;
+    return s_enabled ? wifi_service_start_provisioning() : true;
+}
+
+bool wifi_service_start_provisioning(void)
+{
+    if (!s_enabled) {
+        return false;
+    }
+    wifi_config_t access_point = {};
+    strlcpy(reinterpret_cast<char *>(access_point.ap.ssid),
+            s_status.setup_ssid,
+            sizeof(access_point.ap.ssid));
+    access_point.ap.ssid_len = strlen(s_status.setup_ssid);
+    strlcpy(reinterpret_cast<char *>(access_point.ap.password),
+            s_portal_password,
+            sizeof(access_point.ap.password));
+    access_point.ap.channel = 1;
+    access_point.ap.max_connection = 4;
+    access_point.ap.authmode = s_portal_password[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    esp_wifi_set_mode(WIFI_MODE_APSTA);
+    esp_wifi_set_config(WIFI_IF_AP, &access_point);
+    set_state(WIFI_SERVICE_PROVISIONING);
+    char setup[128] = {};
+    snprintf(setup,
+             sizeof(setup),
+             "Setup %s / %s / 192.168.4.1",
+             s_status.setup_ssid,
+             s_portal_password);
+    post_wifi_event(WIFI_SERVICE_PROVISIONING, setup);
+    return start_portal();
+}
+
+const char *wifi_service_device_id(void)
+{
+    return s_device_id;
+}
+
+const char *wifi_service_device_secret(void)
+{
+    return s_device_secret;
+}
+
+bool wifi_service_time_is_synced(void)
+{
+    time_t now = 0;
+    time(&now);
+    return now > 1700000000;
+}

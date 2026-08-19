@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 
 #include "esp_heap_caps.h"
@@ -14,7 +15,6 @@
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
 #include "tensorflow/lite/schema/schema_generated.h"
-#include "hal.h"
 #include "services_lcd.h"
 #include "ai_model/prepare_data.h"
 #include "services_audio.h"
@@ -30,6 +30,8 @@ static constexpr BaseType_t AI_TASK_CORE = 1;
 static constexpr UBaseType_t AI_TASK_INIT_PRIORITY = tskIDLE_PRIORITY;
 static constexpr UBaseType_t AI_TASK_RUN_PRIORITY = 1;
 static constexpr uint32_t DEFAULT_INTERVAL_MS = 20;
+static constexpr float DEFAULT_CONFIDENCE_THRESHOLD = 0.98f;
+static constexpr size_t PREDICTION_QUEUE_LENGTH = 8;
 
 namespace {
 const tflite::Model *s_model = nullptr;
@@ -38,9 +40,9 @@ TfLiteTensor *s_input = nullptr;
 TfLiteTensor *s_output = nullptr;
 uint8_t *s_tensor_arena = nullptr;
 size_t s_tensor_arena_size = 0;
-uint8_t *s_model_data = nullptr;
-size_t s_model_size = 0;
-static const char *s_model_path = "/spiffs/model_qat.tflite";
+
+extern const uint8_t _binary_aura_model_qat_start[] asm("_binary_aura_model_qat_start");
+extern const uint8_t _binary_aura_model_qat_end[] asm("_binary_aura_model_qat_end");
 
 using ResolverType = tflite::MicroMutableOpResolver<25>;
 static ResolverType s_resolver;
@@ -51,36 +53,18 @@ static bool s_model_bound = false;
 static bool s_tensors_allocated = false;
 static bool s_task_started = false;
 static int s_inference_count = 0;
+static int64_t s_last_inference_us = 0;
+static QueueHandle_t s_prediction_queue = nullptr;
+static bool s_chat_mode = true;
+static const char *const s_label_names[] = {
+    "Free", "Hold", "Happy", "Hello", "I",
+    "Meet", "Name", "You", "Thank you", "Good bye",
+};
 
 #if USE_TEST_DATA
     static int s_correct_count = 0;
     static int s_total_count = 0;
 #endif
-
-static bool load_model_from_spiffs()
-{
-    if (s_model_data != nullptr && s_model_size > 0) {
-        return true;
-    }
-
-    HalSpiffsMountConfig cfg = {
-        .base_path = "/spiffs",
-        .partition_label = "storage",
-        .max_files = 3,
-        .format_if_mount_failed = false,
-    };
-
-    if (!hal_spiffs_mount(&cfg)) {
-        return false;
-    }
-
-    if (!hal_spiffs_read_file(s_model_path, s_cfg.prefer_psram, &s_model_data, &s_model_size)) {
-        return false;
-    }
-
-    ESP_LOGI(TAG, "Model loaded from SPIFFS: %u bytes", (unsigned)s_model_size);
-    return true;
-}
 
 static void init_resolver_if_needed()
 {
@@ -154,15 +138,13 @@ static bool bind_default_model()
         return false;
     }
 
-    const tflite::Model *candidate_model = nullptr;
-    if (load_model_from_spiffs()) {
-        candidate_model = tflite::GetModel(s_model_data);
-        if (candidate_model == nullptr) {
-            ESP_LOGE(TAG, "SPIFFS model parse failed");
-        }
-    }
+    const size_t model_size = static_cast<size_t>(_binary_aura_model_qat_end -
+                                                   _binary_aura_model_qat_start);
+    const tflite::Model *candidate_model = tflite::GetModel(_binary_aura_model_qat_start);
+    ESP_LOGI(TAG, "Model loaded from signed firmware image: %u bytes", (unsigned)model_size);
 
     if (candidate_model == nullptr) {
+        ESP_LOGE(TAG, "Embedded model parse failed");
         return false;
     }
 
@@ -282,13 +264,31 @@ static bool run_inference_once()
             }
         }
     }
-    ESP_LOGI(TAG, "predicted_label=%d max_val=%.4f" PRId64, predicted_label, max_val);
+    ESP_LOGD(TAG, "predicted_label=%d max_val=%.4f", predicted_label, max_val);
     check_gyro_motion();
-    if(max_val < 0.98f || !is_gyro_moving()) { 
-        ESP_LOGW(TAG, "Gyro is not moving or confidence is low");
-        predicted_label = 0; // treat as unknown if confidence is low
+    AiPrediction prediction = {
+        .label_id = static_cast<uint8_t>(predicted_label),
+        .confidence = max_val,
+        .reason = AI_RESULT_VALID,
+        .timestamp_ms = esp_timer_get_time() / 1000,
+    };
+    if (max_val < s_cfg.confidence_threshold) {
+        prediction.reason = AI_RESULT_LOW_CONFIDENCE;
+    } else if (predicted_label == 0) {
+        prediction.reason = AI_RESULT_NEUTRAL;
     }
-    audio_service_play_index(predicted_label);
+
+    if (s_prediction_queue != nullptr) {
+        if (xQueueSend(s_prediction_queue, &prediction, 0) != pdTRUE) {
+            AiPrediction discarded = {};
+            xQueueReceive(s_prediction_queue, &discarded, 0);
+            xQueueSend(s_prediction_queue, &prediction, 0);
+        }
+    }
+
+    if (!s_chat_mode && prediction.reason == AI_RESULT_VALID) {
+        audio_service_play_index(predicted_label);
+    }
 
 #if USE_TEST_DATA
     const int expected_label = test_labels[sample_index];
@@ -328,6 +328,7 @@ static bool run_inference_once()
     }
 #endif
     ++s_inference_count;
+    s_last_inference_us = infer_us;
     return true;
 }
 
@@ -374,6 +375,20 @@ bool ai_service_start(const AiServiceConfig *cfg)
     s_cfg.interval_ms =
         (cfg != nullptr && cfg->interval_ms > 0) ? cfg->interval_ms : DEFAULT_INTERVAL_MS;
     s_cfg.log_each_sample = (cfg != nullptr) ? cfg->log_each_sample : false;
+    s_cfg.confidence_threshold =
+        (cfg != nullptr && cfg->confidence_threshold > 0.0f)
+            ? cfg->confidence_threshold
+            : DEFAULT_CONFIDENCE_THRESHOLD;
+    s_cfg.chat_mode = (cfg != nullptr) ? cfg->chat_mode : true;
+    s_chat_mode = s_cfg.chat_mode;
+
+    if (s_prediction_queue == nullptr) {
+        s_prediction_queue = xQueueCreate(PREDICTION_QUEUE_LENGTH, sizeof(AiPrediction));
+        if (s_prediction_queue == nullptr) {
+            ESP_LOGE(TAG, "Create prediction queue failed");
+            return false;
+        }
+    }
 
     BaseType_t ok = xTaskCreatePinnedToCore(
         ai_task,
@@ -407,5 +422,26 @@ bool ai_service_get_status(AiServiceStatus *out_status)
     out_status->model_bound = s_model_bound;
     out_status->tensors_allocated = s_tensors_allocated;
     out_status->tensor_arena_size = s_tensor_arena_size;
+    out_status->last_inference_us = s_last_inference_us;
+    out_status->inference_count = static_cast<uint32_t>(s_inference_count);
     return true;
+}
+
+bool ai_service_receive_prediction(AiPrediction *out_prediction, TickType_t timeout)
+{
+    if (out_prediction == nullptr || s_prediction_queue == nullptr) {
+        return false;
+    }
+    return xQueueReceive(s_prediction_queue, out_prediction, timeout) == pdTRUE;
+}
+
+void ai_service_set_chat_mode(bool chat_mode)
+{
+    s_chat_mode = chat_mode;
+}
+
+const char *ai_service_label_name(uint8_t label_id)
+{
+    const size_t count = sizeof(s_label_names) / sizeof(s_label_names[0]);
+    return label_id < count ? s_label_names[label_id] : "Unknown";
 }

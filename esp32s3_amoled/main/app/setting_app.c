@@ -3,6 +3,7 @@
 #include <assert.h>
 
 #include "drivers_pcf85063.h"
+#include "services_wifi.h"
 
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
@@ -34,6 +35,9 @@ static void setting_open_timer_cb(lv_timer_t *t);
 static void setting_icon_anim_set_zoom(void *obj, int32_t value);
 static void setting_open_event_cb(lv_event_t *e);
 static void setting_apply_event_cb(lv_event_t *e);
+static void wifi_reconnect_event_cb(lv_event_t *e);
+static void wifi_setup_event_cb(lv_event_t *e);
+static void wifi_forget_event_cb(lv_event_t *e);
 static void setting_time_timer_cb(lv_timer_t *t);
 static void setting_block_timer_cb(lv_timer_t *t);
 static void close_anim_set_x(void *obj, int32_t value);
@@ -44,6 +48,39 @@ static void close_anim_cleanup(lv_anim_t *a);
 static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
 static void setting_sync_rollers_from_rtc(void);
+
+static void wifi_reconnect_event_cb(lv_event_t *e)
+{
+    (void)e;
+    wifi_service_set_enabled(true);
+    const bool started = wifi_service_reconnect();
+    if (!started) {
+        wifi_service_start_provisioning();
+    }
+    if (s_status_label != NULL) {
+        lv_label_set_text(s_status_label, started ? "Wi-Fi reconnecting" : "Wi-Fi setup started");
+    }
+}
+
+static void wifi_setup_event_cb(lv_event_t *e)
+{
+    (void)e;
+    wifi_service_set_enabled(true);
+    wifi_service_start_provisioning();
+    if (s_status_label != NULL) {
+        lv_label_set_text(s_status_label, "Join the AURA-SETUP network");
+    }
+}
+
+static void wifi_forget_event_cb(lv_event_t *e)
+{
+    (void)e;
+    wifi_service_set_enabled(true);
+    wifi_service_forget_network();
+    if (s_status_label != NULL) {
+        lv_label_set_text(s_status_label, "Network forgotten; setup started");
+    }
+}
 
 static const char *hour_options(void)
 {
@@ -430,6 +467,36 @@ bool setting_app_create(lv_obj_t *home_screen, lv_obj_t *setting_screen, const S
 
     if (s_time_timer == NULL) {
         s_time_timer = lv_timer_create(setting_time_timer_cb, 1000, NULL);
+    }
+
+    lv_obj_t *wifi_row = lv_obj_create(s_setting_screen);
+    lv_obj_set_pos(wifi_row, 12, 130);
+    lv_obj_set_size(wifi_row, s_screen_w - 24, 44);
+    lv_obj_set_style_bg_opa(wifi_row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(wifi_row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(wifi_row, 0, LV_PART_MAIN);
+    lv_obj_set_flex_flow(wifi_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(wifi_row,
+                          LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(wifi_row, LV_OBJ_FLAG_SCROLLABLE);
+
+    const char *wifi_actions[] = {"Reconnect", "Setup", "Forget"};
+    lv_event_cb_t wifi_callbacks[] = {
+        wifi_reconnect_event_cb,
+        wifi_setup_event_cb,
+        wifi_forget_event_cb,
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        lv_obj_t *button = lv_btn_create(wifi_row);
+        lv_obj_set_size(button, 104, 36);
+        lv_obj_set_style_radius(button, 8, LV_PART_MAIN);
+        lv_obj_add_event_cb(button, wifi_callbacks[i], LV_EVENT_CLICKED, NULL);
+        lv_obj_t *label = lv_label_create(button);
+        lv_label_set_text(label, wifi_actions[i]);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN);
+        lv_obj_center(label);
     }
 
     int16_t row_shift = (int16_t)(s_screen_h / 5);

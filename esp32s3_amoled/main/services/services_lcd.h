@@ -5,6 +5,7 @@
 #include <stdbool.h>
 
 #include "freertos/FreeRTOS.h"
+#include "chat_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,6 +34,7 @@ void lcd_service_set_ai_inference(int sample_id,
                                   int actual_label,
                                   int64_t infer_us);
 void lcd_service_show_message(const char *message);
+bool lcd_service_post_chat_event(const ChatUiEvent *event);
 
 #ifdef __cplusplus
 }

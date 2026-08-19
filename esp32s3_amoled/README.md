@@ -1,5 +1,14 @@
 # Esp32s3 AMOLED - HAL/Drivers/Services/App
 
+The standalone Gesture-to-AI chat implementation is documented in
+[`docs/GESTURE_CHAT_IMPLEMENTATION.md`](docs/GESTURE_CHAT_IMPLEMENTATION.md).
+
+The first five-word text-to-animation prototype is documented in
+[`docs/TEXT_TO_ANIMATION_POC.md`](docs/TEXT_TO_ANIMATION_POC.md).
+
+The bidirectional sign/speech Conversation feature is documented in
+[`docs/TWO_WAY_CONVERSATION.md`](docs/TWO_WAY_CONVERSATION.md).
+
 This folder follows a Layered Architecture (HAL/Drivers/Services/Application) layout.
 
 ## Blocks and call flow

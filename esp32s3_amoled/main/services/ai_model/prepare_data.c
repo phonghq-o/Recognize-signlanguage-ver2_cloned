@@ -2,22 +2,26 @@
 
 #include <string.h>
 
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
-#include "services_imu.h"
 #include "services_flexsensor.h"
-#include "esp_log.h"
-#define GYRO_MOTION_THRESHOLD 1000.0f
-#define SLIDE_WINDOW_STEP 25 // Định nghĩa bước dịch chuyển là 25
+
+#define GYRO_WINDOW_MOTION_THRESHOLD 1000.0f
+#define GYRO_SAMPLE_NEUTRAL_THRESHOLD 25.0f
+#define FLEX_SAMPLE_NEUTRAL_THRESHOLD 0.015f
 
 static portMUX_TYPE s_prepare_mux = portMUX_INITIALIZER_UNLOCKED;
-
 static float s_window[PREPARE_DATA_FRAME_COUNT][PREPARE_DATA_FEATURE_COUNT] = {};
 static size_t s_count = 0;
-static bool s_is_data_read = false; 
+static size_t s_write_index = 0;
+static size_t s_samples_since_window = 0;
 static bool s_is_gyro_moving = false;
-static float total_gyro_motion = 0.0f;
-void IRAM_ATTR push_sample(float ax,
+static float s_last_flex[FLEX_SENSOR_COUNT] = {};
+static bool s_have_last_flex = false;
+static PrepareDataActivity s_activity = {};
+
+void push_sample(float ax,
                  float ay,
                  float az,
                  float gx,
@@ -32,107 +36,124 @@ void IRAM_ATTR push_sample(float ax,
 
     portENTER_CRITICAL(&s_prepare_mux);
 
-    size_t write_index = 0;
-    
-    
-    if (s_count < PREPARE_DATA_FRAME_COUNT) {
-        write_index = s_count;
-        ++s_count;
-    } else {
-        if (s_is_data_read) {
-            memmove(&s_window[0][0],
-                    &s_window[SLIDE_WINDOW_STEP][0],
-                    (PREPARE_DATA_FRAME_COUNT - SLIDE_WINDOW_STEP) * PREPARE_DATA_FEATURE_COUNT * sizeof(float));
-            s_count = PREPARE_DATA_FRAME_COUNT - SLIDE_WINDOW_STEP; 
-            s_is_data_read = false; 
-        } else {
-            // Auto slide if not read (to avoid overflow and keep recording)
-            memmove(&s_window[0][0],
-                    &s_window[SLIDE_WINDOW_STEP][0],
-                    (PREPARE_DATA_FRAME_COUNT - SLIDE_WINDOW_STEP) * PREPARE_DATA_FEATURE_COUNT * sizeof(float));
-            s_count = PREPARE_DATA_FRAME_COUNT - SLIDE_WINDOW_STEP;
-        }
+    float *frame = s_window[s_write_index];
+    frame[0] = ax;
+    frame[1] = ay;
+    frame[2] = az;
+    frame[3] = gx;
+    frame[4] = gy;
+    frame[5] = gz;
 
-        write_index = s_count;
-        ++s_count; 
+    float max_flex_delta = 0.0f;
+    for (size_t i = 0; i < FLEX_SENSOR_COUNT; ++i) {
+        frame[6 + i] = flex[i];
+        if (s_have_last_flex) {
+            float delta = flex[i] - s_last_flex[i];
+            if (delta < 0.0f) {
+                delta = -delta;
+            }
+            if (delta > max_flex_delta) {
+                max_flex_delta = delta;
+            }
+        }
+        s_last_flex[i] = flex[i];
+    }
+    s_have_last_flex = true;
+
+    const float gyro_energy = gx * gx + gy * gy + gz * gz;
+    s_activity.gyro_energy = gyro_energy;
+    s_activity.max_flex_delta = max_flex_delta;
+    s_activity.neutral = gyro_energy <= GYRO_SAMPLE_NEUTRAL_THRESHOLD &&
+                         max_flex_delta <= FLEX_SAMPLE_NEUTRAL_THRESHOLD;
+    s_activity.timestamp_ms = esp_timer_get_time() / 1000;
+
+    s_write_index = (s_write_index + 1) % PREPARE_DATA_FRAME_COUNT;
+    if (s_count < PREPARE_DATA_FRAME_COUNT) {
+        ++s_count;
+    }
+    if (s_samples_since_window < PREPARE_DATA_FRAME_COUNT) {
+        ++s_samples_since_window;
     }
 
-    s_window[write_index][0] = ax;
-    s_window[write_index][1] = ay;
-    s_window[write_index][2] = az;
-    s_window[write_index][3] = gx;
-    s_window[write_index][4] = gy;
-    s_window[write_index][5] = gz;
-    s_window[write_index][6] = flex[0];
-    s_window[write_index][7] = flex[1];
-    s_window[write_index][8] = flex[2];
-    s_window[write_index][9] = flex[3];
-    s_window[write_index][10] = flex[4];
     portEXIT_CRITICAL(&s_prepare_mux);
 }
 
 void check_gyro_motion(void)
 {
-    // portENTER_CRITICAL(&s_prepare_mux);
-    // if (s_count < PREPARE_DATA_FRAME_COUNT) {
-    //     portEXIT_CRITICAL(&s_prepare_mux);
-    //     return;
-    // }
-    // portEXIT_CRITICAL(&s_prepare_mux);
-
-    float sum_abs_gx = 0, sum_abs_gy = 0, sum_abs_gz = 0;
-    for (size_t i = 24; i < PREPARE_DATA_FRAME_COUNT; i++) {
-        sum_abs_gx += s_window[i][3] * s_window[i][3]; // gx
-        sum_abs_gy += s_window[i][4] * s_window[i][4]; // gy
-        sum_abs_gz += s_window[i][5] * s_window[i][5]; // gz
-    }
-    float mean_abs_gx = sum_abs_gx / PREPARE_DATA_FRAME_COUNT;
-    float mean_abs_gy = sum_abs_gy / PREPARE_DATA_FRAME_COUNT;
-    float mean_abs_gz = sum_abs_gz / PREPARE_DATA_FRAME_COUNT;
-    total_gyro_motion = mean_abs_gx + mean_abs_gy + mean_abs_gz;
-    if (total_gyro_motion > GYRO_MOTION_THRESHOLD) {
-        s_is_gyro_moving = true;
-    } else {
-        s_is_gyro_moving = false;
-    }
-    ESP_LOGI("PREPARE_DATA", "Gyro motion check: gx=%.2f gy=%.2f gz=%.2f total=%.2f moving=%d",
-             mean_abs_gx, mean_abs_gy, mean_abs_gz, total_gyro_motion, s_is_gyro_moving);
-}
-
-bool is_gyro_moving(void)
-{
-	return s_is_gyro_moving;
-}
-bool prepare_data_is_ready(void)
-{
-
-    return (s_count >= PREPARE_DATA_FRAME_COUNT);
-}
-
-bool prepare_data_get_window(float *out, size_t out_len)
-{
-    if (s_count < PREPARE_DATA_FRAME_COUNT) {
-        return false;
-    }
-    
-    if (out == NULL) {
-        return false;
-    }
-	
-    const size_t expected = PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT;
-    if (out_len < expected) {
-        return false;
-    }
+    float sum_gx = 0.0f;
+    float sum_gy = 0.0f;
+    float sum_gz = 0.0f;
+    size_t sample_count = 0;
 
     portENTER_CRITICAL(&s_prepare_mux);
     if (s_count < PREPARE_DATA_FRAME_COUNT) {
         portEXIT_CRITICAL(&s_prepare_mux);
+        s_is_gyro_moving = false;
+        return;
+    }
+
+    for (size_t offset = 24; offset < PREPARE_DATA_FRAME_COUNT; ++offset) {
+        const size_t index = (s_write_index + offset) % PREPARE_DATA_FRAME_COUNT;
+        sum_gx += s_window[index][3] * s_window[index][3];
+        sum_gy += s_window[index][4] * s_window[index][4];
+        sum_gz += s_window[index][5] * s_window[index][5];
+        ++sample_count;
+    }
+    portEXIT_CRITICAL(&s_prepare_mux);
+
+    const float total_gyro_motion = (sum_gx + sum_gy + sum_gz) / sample_count;
+    s_is_gyro_moving = total_gyro_motion > GYRO_WINDOW_MOTION_THRESHOLD;
+}
+
+bool is_gyro_moving(void)
+{
+    return s_is_gyro_moving;
+}
+
+bool prepare_data_is_ready(void)
+{
+    bool ready = false;
+    portENTER_CRITICAL(&s_prepare_mux);
+    ready = s_count >= PREPARE_DATA_FRAME_COUNT &&
+            s_samples_since_window >= PREPARE_DATA_WINDOW_STEP;
+    portEXIT_CRITICAL(&s_prepare_mux);
+    return ready;
+}
+
+bool prepare_data_get_window(float *out, size_t out_len)
+{
+    const size_t expected = PREPARE_DATA_FRAME_COUNT * PREPARE_DATA_FEATURE_COUNT;
+    if (out == NULL || out_len < expected) {
         return false;
     }
 
-    memcpy(out, s_window, sizeof(s_window));
-    s_is_data_read = true; 
-    
+    portENTER_CRITICAL(&s_prepare_mux);
+    if (s_count < PREPARE_DATA_FRAME_COUNT ||
+        s_samples_since_window < PREPARE_DATA_WINDOW_STEP) {
+        portEXIT_CRITICAL(&s_prepare_mux);
+        return false;
+    }
+
+    for (size_t i = 0; i < PREPARE_DATA_FRAME_COUNT; ++i) {
+        const size_t index = (s_write_index + i) % PREPARE_DATA_FRAME_COUNT;
+        memcpy(&out[i * PREPARE_DATA_FEATURE_COUNT],
+               s_window[index],
+               PREPARE_DATA_FEATURE_COUNT * sizeof(float));
+    }
+    s_samples_since_window = 0;
     portEXIT_CRITICAL(&s_prepare_mux);
     return true;
+}
+
+bool prepare_data_get_activity(PrepareDataActivity *out_activity)
+{
+    if (out_activity == NULL) {
+        return false;
+    }
+
+    portENTER_CRITICAL(&s_prepare_mux);
+    *out_activity = s_activity;
+    const bool valid = s_activity.timestamp_ms > 0;
+    portEXIT_CRITICAL(&s_prepare_mux);
+    return valid;
 }

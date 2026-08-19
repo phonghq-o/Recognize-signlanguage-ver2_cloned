@@ -19,6 +19,12 @@
 #include "services_ble_mode.h"
 #include "services_ai.h"
 #include "services_calibration.h"
+#include "services_utterance.h"
+#include "services_wifi.h"
+#include "services_chat.h"
+#include "services_speech.h"
+#include "services_ota.h"
+#include "services_debug_console.h"
 
 extern "C" void app_main() {
     esp_err_t nvs_ret = nvs_flash_init();
@@ -91,7 +97,11 @@ extern "C" void app_main() {
     audio_cfg.sample_rate = 16000;
     audio_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
     audio_cfg.voice_volume = 40;
-    audio_cfg.mic_gain = ES8311_MIC_GAIN_MAX;
+    // *_MAX is the enum's exclusive upper-bound sentinel, not a gain setting.
+    // Writing it to ES8311 ADC register 0x16 sets ADC_RAMCLR and produces silence.
+    // The measured 18 dB capture was only -44 dBFS peak, so use the highest
+    // valid scale (42 dB / enum value 7) for the small onboard microphone.
+    audio_cfg.mic_gain = ES8311_MIC_GAIN_42DB;
     audio_cfg.enable_power_amp = true;
     audio_cfg.power_amp_pin = GPIO_NUM_46;
 
@@ -100,6 +110,7 @@ extern "C" void app_main() {
         vTaskDelete(nullptr);
     }
 
+#if !CONFIG_AURA_SERIAL_CHAT_TEST
     ImuServiceConfig svc_cfg = {};
     svc_cfg.interval_ms = 33;
     svc_cfg.task_stack_bytes = 1024*8;
@@ -109,7 +120,11 @@ extern "C" void app_main() {
         ESP_LOGE("APP", "IMU service start failed");
         vTaskDelete(nullptr);
     }
+#else
+    ESP_LOGW("APP", "Serial chat test: IMU sampling task disabled");
+#endif
 
+#if !CONFIG_AURA_SERIAL_CHAT_TEST
     FlexUartServiceConfig uart_cfg = {};
     uart_cfg.uart_port = UART_NUM_1;
     uart_cfg.baud_rate = 500000;
@@ -121,7 +136,11 @@ extern "C" void app_main() {
         ESP_LOGE("APP", "Flex UART service start failed");
         vTaskDelete(nullptr);
     }
+#else
+    ESP_LOGW("APP", "Serial chat test: flex UART sampling disabled");
+#endif
         
+#if !CONFIG_AURA_SERIAL_CHAT_TEST
     CalibrationServiceConfig calib_cfg = {};
     calib_cfg.button_gpio = GPIO_NUM_0;
     calib_cfg.active_low = true;
@@ -134,6 +153,23 @@ extern "C" void app_main() {
         ESP_LOGE("APP", "Calibration service start failed");
         vTaskDelete(nullptr);
     }
+#else
+    ESP_LOGW("APP", "Serial chat test: calibration task disabled");
+#endif
+
+    // Reserve the radio driver's internal buffers before LVGL and TFLM consume
+    // the remaining heap. The service stays disabled until a chat mode needs it.
+    WifiServiceConfig wifi_cfg = {};
+    wifi_cfg.portal_password = CONFIG_AURA_SETUP_PASSWORD;
+    wifi_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
+    wifi_cfg.connect_timeout_ms = 15000;
+    wifi_cfg.task_stack_bytes = 4096;
+    wifi_cfg.task_priority = 4;
+
+    if (!wifi_service_start(&wifi_cfg)) {
+        ESP_LOGE("APP", "Wi-Fi service start failed");
+        vTaskDelete(nullptr);
+    }
 
     LcdServiceConfig lcd_cfg = {};
     lcd_cfg.task_stack_bytes = 4096;
@@ -144,6 +180,7 @@ extern "C" void app_main() {
         vTaskDelete(nullptr);
     }
 
+#if !CONFIG_AURA_SERIAL_CHAT_TEST
     AudioServiceConfig audio_svc_cfg = {};
     audio_svc_cfg.frame_bytes = 2400;
     audio_svc_cfg.task_stack_bytes = 4096;
@@ -174,14 +211,76 @@ extern "C" void app_main() {
         ESP_LOGE("APP", "Battery service start failed");
         vTaskDelete(nullptr);
     }
+#else
+    ESP_LOGW("APP", "Serial chat test: audio, RTC, and battery tasks disabled");
+#endif
 
+#if !CONFIG_AURA_SERIAL_CHAT_TEST
     AiServiceConfig ai_cfg = {};
     ai_cfg.tensor_arena_size = 4000 * 1024;
     ai_cfg.prefer_psram = true;
+    ai_cfg.interval_ms = 20;
+    ai_cfg.confidence_threshold = 0.98f;
+    ai_cfg.chat_mode = true;
 
     if (!ai_service_start(&ai_cfg)) {
         ESP_LOGE("APP", "AI architecture service start failed");
         vTaskDelete(nullptr);
     }
+#else
+    ESP_LOGW("APP", "Serial chat test: TinyML inference disabled");
+#endif
+
+    UtteranceServiceConfig utterance_cfg = {};
+    utterance_cfg.endpoint_timeout_ms = 1000;
+    utterance_cfg.stable_prediction_count = 2;
+    utterance_cfg.max_words = AURA_MAX_UTTERANCE_WORDS;
+    utterance_cfg.task_stack_bytes = 4096;
+    utterance_cfg.task_priority = 3;
+
+    if (!utterance_service_start(&utterance_cfg)) {
+        ESP_LOGE("APP", "Utterance service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    ChatServiceConfig chat_cfg = {};
+    chat_cfg.backend_url = CONFIG_AURA_BACKEND_URL;
+    chat_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
+    chat_cfg.request_timeout_ms = 20000;
+    chat_cfg.max_output_tokens = 180;
+#if CONFIG_AURA_SERIAL_CHAT_TEST
+    chat_cfg.task_stack_bytes = 12 * 1024;
+#else
+    chat_cfg.task_stack_bytes = 16 * 1024;
+#endif
+    chat_cfg.task_priority = 4;
+
+    if (!chat_service_start(&chat_cfg)) {
+        ESP_LOGE("APP", "Chat service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    SpeechServiceConfig speech_cfg = {};
+    speech_cfg.backend_url = CONFIG_AURA_SPEECH_URL;
+    speech_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
+    speech_cfg.sample_rate = 16000;
+    speech_cfg.max_recording_ms = 10000;
+    speech_cfg.request_timeout_ms = 25000;
+    speech_cfg.task_stack_bytes = 16 * 1024;
+    speech_cfg.task_priority = 4;
+    if (!speech_service_start(&speech_cfg)) {
+        ESP_LOGE("APP", "Speech interpretation service start failed");
+        vTaskDelete(nullptr);
+    }
+
+    if (!ota_service_confirm_running_image()) {
+        ESP_LOGW("APP", "Could not confirm OTA image state");
+    }
+
+#if CONFIG_AURA_SERIAL_CHAT_TEST
+    if (!debug_console_service_start()) {
+        ESP_LOGE("APP", "Development serial chat console start failed");
+    }
+#endif
 
 }

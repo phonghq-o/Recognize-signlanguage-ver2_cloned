@@ -1,4 +1,5 @@
 build/
+build-*/
 sdkconfig
 dependencies.lock
 managed_components/*

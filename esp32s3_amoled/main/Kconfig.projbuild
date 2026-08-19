@@ -1,0 +1,36 @@
+menu "AURA Gesture Chat"
+
+config AURA_BACKEND_URL
+    string "AURA chat endpoint"
+    default "https://api.aura-device.com/v1/chat/turn"
+    help
+        Full HTTPS URL for the provider-neutral AURA backend. Provider API keys
+        must never be placed in firmware.
+
+config AURA_SPEECH_URL
+    string "AURA speech interpretation endpoint"
+    default "https://api.aura-device.com/v1/speech/interpret"
+    help
+        Full HTTPS URL for authenticated raw PCM speech uploads. Provider API
+        keys must remain on the backend.
+
+config AURA_DEVICE_SECRET
+    string "Development device HMAC secret"
+    default ""
+    help
+        Optional development-only signing secret. Production devices should be
+        injected with a random secret in encrypted NVS during manufacturing.
+
+config AURA_SETUP_PASSWORD
+    string "Wi-Fi setup access-point password"
+    default "AURA-2026"
+
+config AURA_SERIAL_CHAT_TEST
+    bool "Enable development serial chat commands"
+    default n
+    help
+        Adds a UART console that can inject synthetic gesture prompts and print
+        the development device secret. Enable only for controlled testing and
+        disable it for every production build.
+
+endmenu

@@ -1,270 +1,500 @@
 #include "ai_app.h"
 
-#include "lvgl.h"
-#include "drivers_es8311.h"
+#include <stdio.h>
+#include <string.h>
+
+#include "services_chat.h"
+#include "services_radio_mode.h"
+#include "services_speech.h"
+#include "services_utterance.h"
+#include "sign_animation_player.h"
+
+#define AI_CHAT_MAX_MESSAGES 8
+#define AI_CHAT_ASSISTANT_MAX_CHARS 1200
+
+typedef struct {
+    lv_obj_t *row;
+    lv_obj_t *label;
+    bool assistant;
+} MessageView;
 
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
 static lv_obj_t *s_ai_icon = NULL;
-static lv_obj_t *s_ai_log_label = NULL;
-static lv_obj_t *s_volume_slider = NULL;
-static lv_obj_t *s_volume_value_label = NULL;
+static lv_obj_t *s_message_list = NULL;
+static lv_obj_t *s_composer = NULL;
+static lv_obj_t *s_listen_panel = NULL;
+static lv_obj_t *s_sign_tab = NULL;
+static lv_obj_t *s_listen_tab = NULL;
+static lv_obj_t *s_record_button = NULL;
+static lv_obj_t *s_record_button_label = NULL;
+static lv_obj_t *s_listen_transcript_label = NULL;
+static lv_obj_t *s_listen_display_label = NULL;
+static lv_obj_t *s_listen_level_bar = NULL;
+static lv_obj_t *s_chip_row = NULL;
+static lv_obj_t *s_progress_bar = NULL;
+static lv_obj_t *s_state_label = NULL;
+static lv_obj_t *s_wifi_label = NULL;
+static lv_obj_t *s_stop_retry_label = NULL;
+static lv_obj_t *s_setup_modal = NULL;
+static lv_obj_t *s_thinking_label = NULL;
+static lv_timer_t *s_thinking_timer = NULL;
+static MessageView s_messages[AI_CHAT_MAX_MESSAGES] = {};
+static size_t s_message_count = 0;
+static char s_assistant_text[AI_CHAT_ASSISTANT_MAX_CHARS + 1] = {};
+static uint8_t s_thinking_step = 0;
 static bool s_open_transitioning = false;
-static lv_timer_t *s_ai_open_timer = NULL;
-static lv_obj_t *s_close_overlay = NULL;
-static bool s_close_anim_running = false;
-static lv_timer_t *s_close_anim_timeout_timer = NULL;
-static int16_t s_icon_x = 188;
-static int16_t s_icon_y = 150;
-static int16_t s_icon_w = 168;
-static int16_t s_icon_h = 72;
-static int16_t s_screen_w = 0;
-static int16_t s_screen_h = 0;
+static lv_timer_t *s_open_timer = NULL;
 
-static void ai_open_timer_cb(lv_timer_t *t);
-static void ai_icon_anim_set_zoom(void *obj, int32_t value);
-static void close_anim_set_x(void *obj, int32_t value);
-static void close_anim_set_y(void *obj, int32_t value);
-static void close_anim_set_w(void *obj, int32_t value);
-static void close_anim_set_h(void *obj, int32_t value);
-static void close_anim_cleanup(lv_anim_t *a);
-static void close_anim_timeout_cb(lv_timer_t *t);
-static void start_close_to_home_animation(void);
-static void volume_slider_event_cb(lv_event_t *e);
-static int volume_slider_to_codec(int slider_value);
-static int volume_codec_to_slider(int codec_value);
+typedef enum {
+    CONVERSATION_MODE_SIGN,
+    CONVERSATION_MODE_LISTEN
+} ConversationMode;
 
-static void ai_open_event_cb(lv_event_t *e)
+static ConversationMode s_conversation_mode = CONVERSATION_MODE_SIGN;
+
+static lv_color_t color_hex(uint32_t hex)
 {
-    (void)e;
-    if (s_ai_screen == NULL || s_ai_icon == NULL || s_open_transitioning || s_close_anim_running) {
-        return;
-    }
-
-    s_open_transitioning = true;
-
-    lv_anim_t anim_zoom;
-    lv_anim_init(&anim_zoom);
-    lv_anim_set_var(&anim_zoom, s_ai_icon);
-    lv_anim_set_values(&anim_zoom, 256, 360);
-    lv_anim_set_time(&anim_zoom, 50);
-    lv_anim_set_exec_cb(&anim_zoom, ai_icon_anim_set_zoom);
-    lv_anim_start(&anim_zoom);
-
-    if (s_ai_open_timer != NULL) {
-        lv_timer_del(s_ai_open_timer);
-        s_ai_open_timer = NULL;
-    }
-
-    s_ai_open_timer = lv_timer_create_basic();
-    lv_timer_set_repeat_count(s_ai_open_timer, 1);
-    lv_timer_set_period(s_ai_open_timer, 50);
-    lv_timer_set_cb(s_ai_open_timer, ai_open_timer_cb);
+    return lv_color_hex(hex);
 }
 
-static void ai_open_timer_cb(lv_timer_t *t)
+static void style_plain_container(lv_obj_t *obj)
 {
-    if (t == s_ai_open_timer) {
-        s_ai_open_timer = NULL;
+    lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(obj, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(obj, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+static const char *state_text(ChatUiState state)
+{
+    switch (state) {
+        case CHAT_UI_READY: return "Ready";
+        case CHAT_UI_SIGNING: return "Signing";
+        case CHAT_UI_FINISHING: return "Finishing...";
+        case CHAT_UI_SENDING: return "Sending";
+        case CHAT_UI_THINKING: return "Thinking";
+        case CHAT_UI_STREAMING: return "Streaming";
+        case CHAT_UI_RECORDING: return "Listening";
+        case CHAT_UI_UPLOADING: return "Sending audio";
+        case CHAT_UI_TRANSCRIBING: return "Transcribing";
+        case CHAT_UI_ANIMATING: return "Animating";
+        case CHAT_UI_OFFLINE: return "Offline";
+        case CHAT_UI_ERROR: return "Error";
+        default: return "Ready";
+    }
+}
+
+static void set_state(ChatUiState state)
+{
+    if (s_state_label != NULL) {
+        lv_label_set_text(s_state_label, state_text(state));
+        lv_obj_set_style_text_color(s_state_label,
+                                    state == CHAT_UI_ERROR || state == CHAT_UI_OFFLINE
+                                        ? color_hex(0xff7b72)
+                                        : color_hex(0x8b949e),
+                                    LV_PART_MAIN);
+    }
+    if (s_stop_retry_label != NULL) {
+        const bool generating = state == CHAT_UI_SENDING ||
+                                state == CHAT_UI_THINKING ||
+                                state == CHAT_UI_STREAMING;
+        lv_label_set_text(s_stop_retry_label, generating ? "Stop" : "Retry");
+    }
+    if (s_record_button_label != NULL) {
+        lv_label_set_text(s_record_button_label,
+                          state == CHAT_UI_RECORDING ? "Release to send" : "Hold to listen");
+    }
+    if (s_record_button != NULL) {
+        lv_obj_set_style_bg_color(s_record_button,
+                                  state == CHAT_UI_RECORDING
+                                      ? color_hex(0xda3633)
+                                      : color_hex(0x238636),
+                                  LV_PART_MAIN);
+    }
+}
+
+static void animation_finished_cb(void *user_data)
+{
+    (void)user_data;
+    set_state(CHAT_UI_READY);
+}
+
+static void stop_thinking(void)
+{
+    if (s_thinking_timer != NULL) {
+        lv_timer_del(s_thinking_timer);
+        s_thinking_timer = NULL;
+    }
+    s_thinking_label = NULL;
+    s_thinking_step = 0;
+}
+
+static void thinking_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (s_thinking_label == NULL) {
+        stop_thinking();
+        return;
+    }
+    static const char *frames[] = {".", "..", "..."};
+    lv_label_set_text(s_thinking_label, frames[s_thinking_step % 3]);
+    ++s_thinking_step;
+}
+
+static void remove_oldest_message(void)
+{
+    if (s_message_count < AI_CHAT_MAX_MESSAGES) {
+        return;
+    }
+    if (s_messages[0].label == s_thinking_label) {
+        stop_thinking();
+    }
+    lv_obj_del(s_messages[0].row);
+    memmove(&s_messages[0],
+            &s_messages[1],
+            (AI_CHAT_MAX_MESSAGES - 1) * sizeof(s_messages[0]));
+    --s_message_count;
+}
+
+static lv_obj_t *add_message(bool assistant, const char *text)
+{
+    if (s_message_list == NULL) {
+        return NULL;
     }
 
-    if (s_ai_icon != NULL) {
-        lv_obj_set_style_transform_zoom(s_ai_icon, 256, LV_PART_MAIN);
-    }
+    remove_oldest_message();
+    const bool follow_bottom = lv_obj_get_scroll_bottom(s_message_list) < 24;
 
-    if (s_close_anim_running) {
-        s_open_transitioning = false;
+    lv_obj_t *row = lv_obj_create(s_message_list);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_height(row, LV_SIZE_CONTENT);
+    style_plain_container(row);
+    lv_obj_set_style_pad_top(row, 3, LV_PART_MAIN);
+    lv_obj_set_style_pad_bottom(row, 3, LV_PART_MAIN);
+
+    lv_obj_t *bubble = lv_obj_create(row);
+    lv_obj_set_width(bubble, assistant ? LV_PCT(100) : 286);
+    lv_obj_set_height(bubble, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(bubble, 14, LV_PART_MAIN);
+    lv_obj_set_style_border_width(bubble, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(bubble, 10, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(bubble,
+                              assistant ? color_hex(0x161b22) : color_hex(0x1f6feb),
+                              LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bubble, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_clear_flag(bubble, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(bubble, assistant ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT, 0, 0);
+
+    lv_obj_t *label = lv_label_create(bubble);
+    lv_obj_set_width(label, assistant ? 318 : 266);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(label, text != NULL ? text : "");
+    lv_obj_set_style_text_color(label, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_18, LV_PART_MAIN);
+
+    s_messages[s_message_count].row = row;
+    s_messages[s_message_count].label = label;
+    s_messages[s_message_count].assistant = assistant;
+    ++s_message_count;
+
+    lv_obj_update_layout(s_message_list);
+    if (follow_bottom) {
+        lv_obj_scroll_to_view(row, LV_ANIM_ON);
+    }
+    return label;
+}
+
+static void clear_messages(bool show_welcome)
+{
+    stop_thinking();
+    for (size_t i = 0; i < s_message_count; ++i) {
+        if (s_messages[i].row != NULL) {
+            lv_obj_del(s_messages[i].row);
+        }
+    }
+    memset(s_messages, 0, sizeof(s_messages));
+    s_message_count = 0;
+    s_assistant_text[0] = '\0';
+    if (show_welcome) {
+        add_message(true, "Sign your message. Pause for one second and AURA will show and speak it.");
+    }
+}
+
+static void render_chips(const char *encoded_words)
+{
+    if (s_chip_row == NULL) {
+        return;
+    }
+    lv_obj_clean(s_chip_row);
+
+    if (encoded_words == NULL || encoded_words[0] == '\0') {
+        lv_obj_t *hint = lv_label_create(s_chip_row);
+        lv_label_set_text(hint, "Sign a prompt...");
+        lv_obj_set_style_text_color(hint, color_hex(0x8b949e), LV_PART_MAIN);
+        lv_obj_set_style_text_font(hint, &lv_font_montserrat_16, LV_PART_MAIN);
         return;
     }
 
-    if (s_ai_screen != NULL) {
-        lv_scr_load(s_ai_screen);
+    char words[AURA_CHAT_TEXT_MAX] = {};
+    strlcpy(words, encoded_words, sizeof(words));
+    char *save = NULL;
+    char *word = strtok_r(words, "\n", &save);
+    while (word != NULL) {
+        lv_obj_t *chip = lv_obj_create(s_chip_row);
+        lv_obj_set_height(chip, 27);
+        lv_obj_set_width(chip, LV_SIZE_CONTENT);
+        lv_obj_set_style_radius(chip, 14, LV_PART_MAIN);
+        lv_obj_set_style_border_width(chip, 0, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(chip, color_hex(0x21262d), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_pad_left(chip, 10, LV_PART_MAIN);
+        lv_obj_set_style_pad_right(chip, 10, LV_PART_MAIN);
+        lv_obj_set_style_pad_top(chip, 4, LV_PART_MAIN);
+        lv_obj_set_style_pad_bottom(chip, 4, LV_PART_MAIN);
+        lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *label = lv_label_create(chip);
+        lv_label_set_text(label, word);
+        lv_obj_set_style_text_color(label, color_hex(0xf0f6fc), LV_PART_MAIN);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+        word = strtok_r(NULL, "\n", &save);
     }
+    lv_obj_scroll_to_x(s_chip_row, LV_COORD_MAX, LV_ANIM_ON);
+}
 
+static void hide_setup_modal(void)
+{
+    if (s_setup_modal != NULL) {
+        lv_obj_del(s_setup_modal);
+        s_setup_modal = NULL;
+    }
+}
+
+static void show_setup_modal(const char *setup_text)
+{
+    char ssid[33] = {};
+    char password[65] = {};
+    if (setup_text == NULL ||
+        sscanf(setup_text, "Setup %32s / %64s / 192.168.4.1", ssid, password) != 2) {
+        return;
+    }
+    hide_setup_modal();
+    s_setup_modal = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(s_setup_modal, 18, 52);
+    lv_obj_set_size(s_setup_modal, 332, 300);
+    lv_obj_set_style_bg_color(s_setup_modal, color_hex(0x161b22), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_setup_modal, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_setup_modal, color_hex(0x58a6ff), LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_setup_modal, 2, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_setup_modal, 16, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_setup_modal, 10, LV_PART_MAIN);
+    lv_obj_clear_flag(s_setup_modal, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *title = lv_label_create(s_setup_modal);
+    lv_label_set_text(title, "Connect AURA to Wi-Fi");
+    lv_obj_set_style_text_color(title, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 0);
+
+#if LV_USE_QRCODE
+    char qr_payload[160] = {};
+    snprintf(qr_payload,
+             sizeof(qr_payload),
+             "WIFI:T:WPA;S:%s;P:%s;;",
+             ssid,
+             password);
+    lv_obj_t *qr = lv_qrcode_create(s_setup_modal,
+                                    154,
+                                    color_hex(0x0d1117),
+                                    color_hex(0xf0f6fc));
+    lv_qrcode_update(qr, qr_payload, strlen(qr_payload));
+    lv_obj_align(qr, LV_ALIGN_TOP_MID, 0, 32);
+#endif
+
+    lv_obj_t *details = lv_label_create(s_setup_modal);
+    lv_label_set_text_fmt(details,
+                          "Network: %s\nPassword: %s\nThen open 192.168.4.1",
+                          ssid,
+                          password);
+    lv_obj_set_width(details, 300);
+    lv_label_set_long_mode(details, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(details, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_set_style_text_color(details, color_hex(0xc9d1d9), LV_PART_MAIN);
+    lv_obj_set_style_text_font(details, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(details, LV_ALIGN_BOTTOM_MID, 0, -2);
+    lv_obj_move_foreground(s_setup_modal);
+}
+
+static void back_event_cb(lv_event_t *event)
+{
+    (void)event;
+    ai_app_request_close();
+}
+
+static void undo_event_cb(lv_event_t *event)
+{
+    (void)event;
+    utterance_service_undo();
+}
+
+static void clear_event_cb(lv_event_t *event)
+{
+    (void)event;
+    sign_animation_player_stop();
+    speech_service_cancel();
+    chat_service_cancel();
+    chat_service_clear_history();
+    utterance_service_clear();
+    clear_messages(true);
+    if (s_listen_transcript_label != NULL) {
+        lv_label_set_text(s_listen_transcript_label, "Hold the button while the other person speaks.");
+    }
+    if (s_listen_display_label != NULL) {
+        lv_label_set_text(s_listen_display_label, "The transcript and supported signs will appear here.");
+    }
+    if (s_listen_level_bar != NULL) {
+        lv_bar_set_value(s_listen_level_bar, 0, LV_ANIM_OFF);
+    }
+    set_state(CHAT_UI_READY);
+}
+
+static void send_event_cb(lv_event_t *event)
+{
+    (void)event;
+    utterance_service_submit_now();
+}
+
+static void stop_retry_event_cb(lv_event_t *event)
+{
+    (void)event;
+    if (chat_service_is_busy()) {
+        chat_service_cancel();
+    } else {
+        chat_service_retry_last();
+    }
+}
+
+static lv_obj_t *create_text_button(lv_obj_t *parent,
+                                    const char *text,
+                                    lv_event_cb_t callback,
+                                    int16_t width)
+{
+    lv_obj_t *button = lv_btn_create(parent);
+    lv_obj_set_size(button, width, 34);
+    lv_obj_set_style_radius(button, 9, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(button, color_hex(0x21262d), LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(button, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_center(label);
+    return label;
+}
+
+static void style_mode_tab(lv_obj_t *button, bool active)
+{
+    if (button == NULL) {
+        return;
+    }
+    lv_obj_set_style_bg_color(button,
+                              active ? color_hex(0x1f6feb) : color_hex(0x21262d),
+                              LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
+}
+
+static void set_conversation_mode(ConversationMode mode)
+{
+    s_conversation_mode = mode;
+    sign_animation_player_stop();
+    style_mode_tab(s_sign_tab, mode == CONVERSATION_MODE_SIGN);
+    style_mode_tab(s_listen_tab, mode == CONVERSATION_MODE_LISTEN);
+    if (mode == CONVERSATION_MODE_SIGN) {
+        speech_service_cancel();
+        radio_mode_leave_chat();
+        chat_service_set_mode(CHAT_SERVICE_DIRECT_COMMUNICATION);
+        utterance_service_set_enabled(true);
+        if (s_message_list != NULL) {
+            lv_obj_clear_flag(s_message_list, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_composer != NULL) {
+            lv_obj_clear_flag(s_composer, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_listen_panel != NULL) {
+            lv_obj_add_flag(s_listen_panel, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_wifi_label != NULL) {
+            lv_label_set_text(s_wifi_label, "Local");
+            lv_obj_set_style_text_color(s_wifi_label, color_hex(0x3fb950), LV_PART_MAIN);
+        }
+    } else {
+        chat_service_cancel();
+        radio_mode_enter_chat();
+        utterance_service_set_enabled(false);
+        if (s_message_list != NULL) {
+            lv_obj_add_flag(s_message_list, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_composer != NULL) {
+            lv_obj_add_flag(s_composer, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_listen_panel != NULL) {
+            lv_obj_clear_flag(s_listen_panel, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_wifi_label != NULL) {
+            lv_label_set_text(s_wifi_label, "Wi-Fi...");
+            lv_obj_set_style_text_color(s_wifi_label, color_hex(0x8b949e), LV_PART_MAIN);
+        }
+    }
+    set_state(CHAT_UI_READY);
+}
+
+static void sign_tab_event_cb(lv_event_t *event)
+{
+    (void)event;
+    set_conversation_mode(CONVERSATION_MODE_SIGN);
+}
+
+static void listen_tab_event_cb(lv_event_t *event)
+{
+    (void)event;
+    set_conversation_mode(CONVERSATION_MODE_LISTEN);
+}
+
+static void record_button_event_cb(lv_event_t *event)
+{
+    const lv_event_code_t code = lv_event_get_code(event);
+    if (code == LV_EVENT_PRESSED) {
+        if (!speech_service_begin_recording()) {
+            set_state(CHAT_UI_ERROR);
+            if (s_listen_display_label != NULL) {
+                lv_label_set_text(s_listen_display_label, "Microphone is busy. Try again in a moment.");
+            }
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        speech_service_finish_recording();
+    }
+}
+
+static void open_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    s_open_timer = NULL;
     s_open_transitioning = false;
+    lv_obj_set_style_transform_zoom(s_ai_icon, 256, LV_PART_MAIN);
+    set_conversation_mode(CONVERSATION_MODE_SIGN);
+    lv_scr_load(s_ai_screen);
 }
 
-static void ai_icon_anim_set_zoom(void *obj, int32_t value)
+static void open_event_cb(lv_event_t *event)
 {
-    lv_obj_set_style_transform_zoom((lv_obj_t *)obj, (lv_coord_t)value, LV_PART_MAIN);
-}
-
-static void close_anim_set_x(void *obj, int32_t value)
-{
-    lv_obj_set_x((lv_obj_t *)obj, (lv_coord_t)value);
-}
-
-static void close_anim_set_y(void *obj, int32_t value)
-{
-    lv_obj_set_y((lv_obj_t *)obj, (lv_coord_t)value);
-}
-
-static void close_anim_set_w(void *obj, int32_t value)
-{
-    lv_obj_set_width((lv_obj_t *)obj, (lv_coord_t)value);
-}
-
-static void close_anim_set_h(void *obj, int32_t value)
-{
-    lv_obj_set_height((lv_obj_t *)obj, (lv_coord_t)value);
-}
-
-static void close_anim_cleanup(lv_anim_t *a)
-{
-    (void)a;
-    if (s_close_anim_timeout_timer != NULL) {
-        lv_timer_del(s_close_anim_timeout_timer);
-        s_close_anim_timeout_timer = NULL;
-    }
-    if (s_close_overlay != NULL) {
-        lv_obj_del(s_close_overlay);
-        s_close_overlay = NULL;
-    }
-    s_close_anim_running = false;
-}
-
-static void close_anim_timeout_cb(lv_timer_t *t)
-{
-    if (t == s_close_anim_timeout_timer) {
-        s_close_anim_timeout_timer = NULL;
-    }
-    if (s_close_anim_running) {
-        close_anim_cleanup(NULL);
-    }
-}
-
-static void start_close_to_home_animation(void)
-{
-    if (s_home_screen == NULL || s_close_anim_running) {
+    (void)event;
+    if (s_open_transitioning || s_ai_screen == NULL) {
         return;
     }
-
-    if (s_open_transitioning) {
-        s_open_transitioning = false;
-        if (s_ai_open_timer != NULL) {
-            lv_timer_del(s_ai_open_timer);
-            s_ai_open_timer = NULL;
-        }
-        if (s_ai_icon != NULL) {
-            lv_anim_del(s_ai_icon, ai_icon_anim_set_zoom);
-            lv_obj_set_style_transform_zoom(s_ai_icon, 256, LV_PART_MAIN);
-        }
-    }
-
-    if (s_close_overlay != NULL) {
-        lv_obj_del(s_close_overlay);
-        s_close_overlay = NULL;
-    }
-
-    s_close_anim_running = true;
-    lv_scr_load(s_home_screen);
-
-    int16_t target_x = s_icon_x;
-    int16_t target_y = s_icon_y;
-    int16_t target_w = s_icon_w;
-    int16_t target_h = s_icon_h;
-    if (s_ai_icon != NULL) {
-        lv_obj_update_layout(s_home_screen);
-        lv_area_t icon_area = {};
-        lv_obj_get_coords(s_ai_icon, &icon_area);
-        target_x = icon_area.x1;
-        target_y = icon_area.y1;
-        target_w = (int16_t)(icon_area.x2 - icon_area.x1 + 1);
-        target_h = (int16_t)(icon_area.y2 - icon_area.y1 + 1);
-    }
-
-    s_close_overlay = lv_obj_create(lv_scr_act());
-    lv_obj_set_style_bg_color(s_close_overlay, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_close_overlay, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(s_close_overlay, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_close_overlay, 2, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_close_overlay, 8, LV_PART_MAIN);
-    lv_obj_clear_flag(s_close_overlay, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(s_close_overlay, 0, 0);
-    lv_obj_set_size(s_close_overlay, s_screen_w, s_screen_h);
-
-    lv_anim_t anim_x;
-    lv_anim_init(&anim_x);
-    lv_anim_set_var(&anim_x, s_close_overlay);
-    lv_anim_set_values(&anim_x, 0, target_x);
-    lv_anim_set_time(&anim_x, 50);
-    lv_anim_set_exec_cb(&anim_x, close_anim_set_x);
-    lv_anim_start(&anim_x);
-
-    lv_anim_t anim_y;
-    lv_anim_init(&anim_y);
-    lv_anim_set_var(&anim_y, s_close_overlay);
-    lv_anim_set_values(&anim_y, 0, target_y);
-    lv_anim_set_time(&anim_y, 50);
-    lv_anim_set_exec_cb(&anim_y, close_anim_set_y);
-    lv_anim_start(&anim_y);
-
-    lv_anim_t anim_w;
-    lv_anim_init(&anim_w);
-    lv_anim_set_var(&anim_w, s_close_overlay);
-    lv_anim_set_values(&anim_w, s_screen_w, target_w);
-    lv_anim_set_time(&anim_w, 50);
-    lv_anim_set_exec_cb(&anim_w, close_anim_set_w);
-    lv_anim_start(&anim_w);
-
-    lv_anim_t anim_h;
-    lv_anim_init(&anim_h);
-    lv_anim_set_var(&anim_h, s_close_overlay);
-    lv_anim_set_values(&anim_h, s_screen_h, target_h);
-    lv_anim_set_time(&anim_h, 50);
-    lv_anim_set_exec_cb(&anim_h, close_anim_set_h);
-    lv_anim_set_ready_cb(&anim_h, close_anim_cleanup);
-    lv_anim_set_deleted_cb(&anim_h, close_anim_cleanup);
-    lv_anim_start(&anim_h);
-
-    if (s_close_anim_timeout_timer != NULL) {
-        lv_timer_del(s_close_anim_timeout_timer);
-        s_close_anim_timeout_timer = NULL;
-    }
-    s_close_anim_timeout_timer = lv_timer_create_basic();
-    lv_timer_set_repeat_count(s_close_anim_timeout_timer, 1);
-    lv_timer_set_period(s_close_anim_timeout_timer, 100);
-    lv_timer_set_cb(s_close_anim_timeout_timer, close_anim_timeout_cb);
-}
-
-static void volume_slider_event_cb(lv_event_t *e)
-{
-    lv_event_code_t code = lv_event_get_code(e);
-    lv_obj_t *slider = lv_event_get_target(e);
-    int slider_value = lv_slider_get_value(slider);
-    int codec_value = volume_slider_to_codec(slider_value);
-
-    if (code == LV_EVENT_VALUE_CHANGED) {
-        audio_codec_driver_set_volume(codec_value);
-
-        if (s_volume_value_label != NULL) {
-            lv_label_set_text_fmt(s_volume_value_label, "%d", slider_value);
-        }
-    } else if (code == LV_EVENT_RELEASED) {
-        audio_codec_driver_save_volume_to_nvs(codec_value);
-    }
-}
-
-static int volume_slider_to_codec(int slider_value)
-{
-    if (slider_value < 0) {
-        slider_value = 0;
-    } else if (slider_value > 100) {
-        slider_value = 100;
-    }
-
-    return 40 + (slider_value * 45) / 100;
-}
-
-static int volume_codec_to_slider(int codec_value)
-{
-    if (codec_value < 40) {
-        codec_value = 40;
-    } else if (codec_value > 85) {
-        codec_value = 85;
-    }
-
-    return (codec_value - 40) * 100 / 45;
+    s_open_transitioning = true;
+    lv_obj_set_style_transform_zoom(s_ai_icon, 286, LV_PART_MAIN);
+    s_open_timer = lv_timer_create(open_timer_cb, 70, NULL);
+    lv_timer_set_repeat_count(s_open_timer, 1);
 }
 
 bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig *cfg)
@@ -272,94 +502,229 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     if (home_screen == NULL || ai_screen == NULL || cfg == NULL) {
         return false;
     }
-
     s_home_screen = home_screen;
     s_ai_screen = ai_screen;
-    s_screen_w = cfg->screen_w;
-    s_screen_h = cfg->screen_h;
 
     s_ai_icon = lv_obj_create(s_home_screen);
     lv_obj_set_size(s_ai_icon, 168, 72);
     lv_obj_align(s_ai_icon, LV_ALIGN_TOP_RIGHT, -12, 150);
-    lv_obj_set_style_bg_color(s_ai_icon, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_ai_icon, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(s_ai_icon, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_ai_icon, color_hex(0x161b22), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_ai_icon, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(s_ai_icon, color_hex(0x58a6ff), LV_PART_MAIN);
     lv_obj_set_style_border_width(s_ai_icon, 2, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_ai_icon, 8, LV_PART_MAIN);
-    lv_obj_add_flag(s_ai_icon, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s_ai_icon, ai_open_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_set_style_radius(s_ai_icon, 10, LV_PART_MAIN);
     lv_obj_set_style_transform_zoom(s_ai_icon, 256, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_x(s_ai_icon, 168, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_y(s_ai_icon, 0, LV_PART_MAIN);
-
-    lv_obj_update_layout(s_home_screen);
-    lv_area_t icon_area = {};
-    lv_obj_get_coords(s_ai_icon, &icon_area);
-    s_icon_x = icon_area.x1;
-    s_icon_y = icon_area.y1;
-    s_icon_w = (int16_t)(icon_area.x2 - icon_area.x1 + 1);
-    s_icon_h = (int16_t)(icon_area.y2 - icon_area.y1 + 1);
-
+    lv_obj_add_flag(s_ai_icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_ai_icon, open_event_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *icon_title = lv_label_create(s_ai_icon);
-    lv_label_set_text(icon_title, "AI APP\nInference");
-    lv_obj_set_style_text_color(icon_title, lv_color_white(), LV_PART_MAIN);
+    lv_label_set_text(icon_title, "Conversation\nSign + speech");
+    lv_obj_set_style_text_color(icon_title, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_align(icon_title, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_obj_center(icon_title);
 
-    lv_obj_t *title = lv_label_create(s_ai_screen);
-    lv_label_set_text(title, "AI APP");
-    lv_obj_set_style_text_color(title, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 12, 12);
+    lv_obj_set_style_bg_color(s_ai_screen, color_hex(0x0d1117), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_ai_screen, LV_OPA_COVER, LV_PART_MAIN);
 
-    lv_obj_t *volume_row = lv_obj_create(s_ai_screen);
-    lv_obj_set_pos(volume_row, 12, 34);
-    lv_obj_set_size(volume_row, cfg->screen_w - 24, 28);
-    lv_obj_set_style_bg_opa(volume_row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(volume_row, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(volume_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *header = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(header, 0, 0);
+    lv_obj_set_size(header, cfg->screen_w, 40);
+    lv_obj_set_style_bg_color(header, color_hex(0x161b22), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(header, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(header, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(header, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(header, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *volume_label = lv_label_create(volume_row);
-    lv_label_set_text(volume_label, "Volume");
-    lv_obj_set_style_text_color(volume_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_align(volume_label, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *back = lv_btn_create(header);
+    lv_obj_set_pos(back, 4, 3);
+    lv_obj_set_size(back, 36, 34);
+    lv_obj_set_style_bg_opa(back, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(back, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(back, back_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *back_label = lv_label_create(back);
+    lv_label_set_text(back_label, LV_SYMBOL_LEFT);
+    lv_obj_center(back_label);
 
-    s_volume_value_label = lv_label_create(volume_row);
-    lv_obj_set_style_text_color(s_volume_value_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_align(s_volume_value_label, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_t *title = lv_label_create(header);
+    lv_label_set_text(title, "Conversation");
+    lv_obj_set_style_text_color(title, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 44, 2);
 
-    s_volume_slider = lv_slider_create(volume_row);
-    lv_slider_set_range(s_volume_slider, 0, 100);
-    int volume_value = audio_codec_driver_get_volume();
-    if (volume_value < 40 || volume_value > 85) {
-        volume_value = 85;
+    s_state_label = lv_label_create(header);
+    lv_label_set_text(s_state_label, "Ready");
+    lv_obj_set_style_text_color(s_state_label, color_hex(0x8b949e), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_state_label, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_align(s_state_label, LV_ALIGN_BOTTOM_LEFT, 45, -2);
+
+    s_wifi_label = lv_label_create(header);
+    lv_label_set_text(s_wifi_label, "Wi-Fi --");
+    lv_obj_set_style_text_color(s_wifi_label, color_hex(0x8b949e), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_wifi_label, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_align(s_wifi_label, LV_ALIGN_LEFT_MID, 218, 0);
+
+    lv_obj_t *header_clear = lv_btn_create(header);
+    lv_obj_set_size(header_clear, 54, 30);
+    lv_obj_align(header_clear, LV_ALIGN_RIGHT_MID, -4, 0);
+    lv_obj_set_style_bg_opa(header_clear, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(header_clear, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(header_clear, clear_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *header_clear_label = lv_label_create(header_clear);
+    lv_label_set_text(header_clear_label, "Clear");
+    lv_obj_set_style_text_color(header_clear_label, color_hex(0x8b949e), LV_PART_MAIN);
+    lv_obj_set_style_text_font(header_clear_label, &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_center(header_clear_label);
+
+    lv_obj_t *mode_bar = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(mode_bar, 8, 43);
+    lv_obj_set_size(mode_bar, cfg->screen_w - 16, 36);
+    style_plain_container(mode_bar);
+    lv_obj_set_flex_flow(mode_bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(mode_bar, 8, LV_PART_MAIN);
+    s_sign_tab = lv_btn_create(mode_bar);
+    lv_obj_set_size(s_sign_tab, 168, 34);
+    lv_obj_set_style_radius(s_sign_tab, 10, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(s_sign_tab, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(s_sign_tab, sign_tab_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *sign_tab_label = lv_label_create(s_sign_tab);
+    lv_label_set_text(sign_tab_label, "I Sign");
+    lv_obj_set_style_text_font(sign_tab_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_center(sign_tab_label);
+    s_listen_tab = lv_btn_create(mode_bar);
+    lv_obj_set_size(s_listen_tab, 168, 34);
+    lv_obj_set_style_radius(s_listen_tab, 10, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(s_listen_tab, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(s_listen_tab, listen_tab_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *listen_tab_label = lv_label_create(s_listen_tab);
+    lv_label_set_text(listen_tab_label, "Listen");
+    lv_obj_set_style_text_font(listen_tab_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_center(listen_tab_label);
+
+    s_message_list = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(s_message_list, 8, 82);
+    lv_obj_set_size(s_message_list, cfg->screen_w - 16, 286);
+    lv_obj_set_style_bg_opa(s_message_list, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_message_list, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_message_list, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(s_message_list, 2, LV_PART_MAIN);
+    lv_obj_set_scroll_dir(s_message_list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_message_list, LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(s_message_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_message_list,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START);
+
+    s_composer = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(s_composer, 0, 368);
+    lv_obj_set_size(s_composer, cfg->screen_w, 80);
+    lv_obj_set_style_bg_color(s_composer, color_hex(0x161b22), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_composer, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_composer, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_composer, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(s_composer, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_chip_row = lv_obj_create(s_composer);
+    lv_obj_set_pos(s_chip_row, 8, 3);
+    lv_obj_set_size(s_chip_row, cfg->screen_w - 16, 30);
+    lv_obj_set_style_bg_opa(s_chip_row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_chip_row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_chip_row, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(s_chip_row, 5, LV_PART_MAIN);
+    lv_obj_set_scroll_dir(s_chip_row, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(s_chip_row, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(s_chip_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(s_chip_row,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    render_chips("");
+
+    s_progress_bar = lv_bar_create(s_composer);
+    lv_obj_set_pos(s_progress_bar, 8, 34);
+    lv_obj_set_size(s_progress_bar, cfg->screen_w - 16, 3);
+    lv_bar_set_range(s_progress_bar, 0, 100);
+    lv_bar_set_value(s_progress_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_progress_bar, color_hex(0x30363d), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_progress_bar, color_hex(0x58a6ff), LV_PART_INDICATOR);
+
+    lv_obj_t *button_row = lv_obj_create(s_composer);
+    lv_obj_set_pos(button_row, 6, 41);
+    lv_obj_set_size(button_row, cfg->screen_w - 12, 36);
+    style_plain_container(button_row);
+    lv_obj_set_flex_flow(button_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(button_row,
+                          LV_FLEX_ALIGN_SPACE_BETWEEN,
+                          LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    create_text_button(button_row, "Undo", undo_event_cb, 78);
+    create_text_button(button_row, "Clear", clear_event_cb, 78);
+    create_text_button(button_row, "Send", send_event_cb, 78);
+    s_stop_retry_label = create_text_button(button_row, "Retry", stop_retry_event_cb, 78);
+
+    s_listen_panel = lv_obj_create(s_ai_screen);
+    lv_obj_set_pos(s_listen_panel, 8, 82);
+    lv_obj_set_size(s_listen_panel, cfg->screen_w - 16, 366);
+    lv_obj_set_style_bg_opa(s_listen_panel, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_listen_panel, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_listen_panel, 8, LV_PART_MAIN);
+    lv_obj_clear_flag(s_listen_panel, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *listen_title = lv_label_create(s_listen_panel);
+    lv_label_set_text(listen_title, "Understand the other person");
+    lv_obj_set_style_text_color(listen_title, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(listen_title, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(listen_title, LV_ALIGN_TOP_MID, 0, 4);
+
+    s_listen_transcript_label = lv_label_create(s_listen_panel);
+    lv_obj_set_width(s_listen_transcript_label, cfg->screen_w - 48);
+    lv_label_set_long_mode(s_listen_transcript_label, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(s_listen_transcript_label,
+                      "Hold the button while the other person speaks.");
+    lv_obj_set_style_text_color(s_listen_transcript_label, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_listen_transcript_label, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_listen_transcript_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(s_listen_transcript_label, LV_ALIGN_TOP_MID, 0, 48);
+
+    s_listen_display_label = lv_label_create(s_listen_panel);
+    lv_obj_set_width(s_listen_display_label, cfg->screen_w - 48);
+    lv_label_set_long_mode(s_listen_display_label, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(s_listen_display_label,
+                      "The transcript and supported signs will appear here.");
+    lv_obj_set_style_text_color(s_listen_display_label, color_hex(0x8b949e), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_listen_display_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_style_text_align(s_listen_display_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(s_listen_display_label, LV_ALIGN_TOP_MID, 0, 150);
+
+    s_listen_level_bar = lv_bar_create(s_listen_panel);
+    lv_obj_set_size(s_listen_level_bar, cfg->screen_w - 72, 8);
+    lv_obj_align(s_listen_level_bar, LV_ALIGN_BOTTOM_MID, 0, -92);
+    lv_bar_set_range(s_listen_level_bar, 0, 100);
+    lv_bar_set_value(s_listen_level_bar, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_listen_level_bar, color_hex(0x30363d), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_listen_level_bar, color_hex(0x3fb950), LV_PART_INDICATOR);
+
+    s_record_button = lv_btn_create(s_listen_panel);
+    lv_obj_set_size(s_record_button, cfg->screen_w - 72, 66);
+    lv_obj_align(s_record_button, LV_ALIGN_BOTTOM_MID, 0, -12);
+    lv_obj_set_style_radius(s_record_button, 18, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(s_record_button, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(s_record_button, record_button_event_cb, LV_EVENT_ALL, NULL);
+    s_record_button_label = lv_label_create(s_record_button);
+    lv_label_set_text(s_record_button_label, "Hold to listen");
+    lv_obj_set_style_text_font(s_record_button_label, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_center(s_record_button_label);
+    lv_obj_add_flag(s_listen_panel, LV_OBJ_FLAG_HIDDEN);
+
+    if (!sign_animation_player_create(s_ai_screen,
+                                      8,
+                                      82,
+                                      cfg->screen_w - 16,
+                                      cfg->screen_h - 82)) {
+        return false;
     }
-    int slider_value = volume_codec_to_slider(volume_value);
-    lv_slider_set_value(s_volume_slider, slider_value, LV_ANIM_OFF);
-    lv_obj_set_size(s_volume_slider, cfg->screen_w - 24 - 140, 8);
-    lv_obj_align(s_volume_slider, LV_ALIGN_LEFT_MID, 70, 0);
-    lv_obj_add_event_cb(s_volume_slider, volume_slider_event_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(s_volume_slider, volume_slider_event_cb, LV_EVENT_RELEASED, NULL);
-    lv_label_set_text_fmt(s_volume_value_label, "%d", slider_value);
-
-    lv_obj_t *log_box = lv_obj_create(s_ai_screen);
-    const int16_t log_box_y = 350;
-    lv_obj_set_pos(log_box, 12, log_box_y);
-    lv_obj_set_size(log_box, cfg->screen_w - 24, cfg->screen_h - (log_box_y + 12));
-    lv_obj_set_style_bg_color(log_box, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(log_box, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(log_box, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(log_box, 1, LV_PART_MAIN);
-    lv_obj_set_style_radius(log_box, 6, LV_PART_MAIN);
-    lv_obj_clear_flag(log_box, LV_OBJ_FLAG_SCROLLABLE);
-
-    s_ai_log_label = lv_label_create(log_box);
-    lv_label_set_text(s_ai_log_label, "sample=-- predicted=-- actual=-- infer=--us");
-    lv_obj_set_style_text_color(s_ai_log_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(s_ai_log_label, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_set_width(s_ai_log_label, cfg->screen_w - 40);
-    lv_label_set_long_mode(s_ai_log_label, LV_LABEL_LONG_WRAP);
-    lv_obj_align(s_ai_log_label, LV_ALIGN_TOP_LEFT, 8, 8);
-
+    sign_animation_player_set_finished_callback(animation_finished_cb, NULL);
+    clear_messages(true);
+    set_conversation_mode(CONVERSATION_MODE_SIGN);
     return true;
 }
 
@@ -370,7 +735,19 @@ lv_obj_t *ai_app_get_screen(void)
 
 void ai_app_request_close(void)
 {
-    start_close_to_home_animation();
+    if (s_open_timer != NULL) {
+        lv_timer_del(s_open_timer);
+        s_open_timer = NULL;
+    }
+    s_open_transitioning = false;
+    sign_animation_player_stop();
+    speech_service_cancel();
+    utterance_service_set_enabled(false);
+    chat_service_cancel();
+    radio_mode_leave_chat();
+    if (s_home_screen != NULL) {
+        lv_scr_load(s_home_screen);
+    }
 }
 
 void ai_app_set_inference_log(int sample_id,
@@ -378,14 +755,144 @@ void ai_app_set_inference_log(int sample_id,
                               int actual_label,
                               int64_t infer_us)
 {
-    if (s_ai_log_label == NULL) {
+    (void)sample_id;
+    (void)predicted_label;
+    (void)actual_label;
+    (void)infer_us;
+}
+
+void ai_app_handle_chat_event(const ChatUiEvent *event)
+{
+    if (event == NULL) {
         return;
     }
+    if (event->type != CHAT_UI_EVENT_WIFI ||
+        s_conversation_mode == CONVERSATION_MODE_LISTEN) {
+        set_state(event->state);
+    }
 
-    lv_label_set_text_fmt(s_ai_log_label,
-                          "sample=%d predicted=%d actual=%d infer=%lldus",
-                          sample_id,
-                          predicted_label,
-                          actual_label,
-                          (long long)infer_us);
+    switch (event->type) {
+        case CHAT_UI_EVENT_COMPOSER:
+            render_chips(event->text);
+            break;
+        case CHAT_UI_EVENT_ENDPOINT_PROGRESS:
+            if (s_progress_bar != NULL) {
+                lv_bar_set_value(s_progress_bar, event->progress_percent, LV_ANIM_ON);
+            }
+            break;
+        case CHAT_UI_EVENT_USER_MESSAGE:
+            add_message(false, event->text);
+            break;
+        case CHAT_UI_EVENT_ASSISTANT_START:
+            stop_thinking();
+            s_assistant_text[0] = '\0';
+            s_thinking_label = add_message(true, ".");
+            if (s_thinking_label != NULL) {
+                s_thinking_timer = lv_timer_create(thinking_timer_cb, 320, NULL);
+            }
+            break;
+        case CHAT_UI_EVENT_ASSISTANT_DELTA: {
+            const bool follow_bottom = s_message_list != NULL &&
+                                       lv_obj_get_scroll_bottom(s_message_list) < 24;
+            lv_obj_t *label = s_thinking_label;
+            if (label == NULL && s_message_count > 0 && s_messages[s_message_count - 1].assistant) {
+                label = s_messages[s_message_count - 1].label;
+            }
+            stop_thinking();
+            const size_t used = strlen(s_assistant_text);
+            if (used < AI_CHAT_ASSISTANT_MAX_CHARS) {
+                strncat(s_assistant_text,
+                        event->text,
+                        AI_CHAT_ASSISTANT_MAX_CHARS - used);
+            }
+            if (label != NULL) {
+                lv_label_set_text(label, s_assistant_text);
+                lv_obj_update_layout(s_message_list);
+                if (follow_bottom) {
+                    lv_obj_scroll_to_view(s_messages[s_message_count - 1].row, LV_ANIM_OFF);
+                }
+            }
+            break;
+        }
+        case CHAT_UI_EVENT_ASSISTANT_DONE:
+            stop_thinking();
+            if (event->shortened && s_message_count > 0) {
+                lv_obj_t *label = s_messages[s_message_count - 1].label;
+                strlcat(s_assistant_text,
+                        "\n\n(response shortened)",
+                        sizeof(s_assistant_text));
+                lv_label_set_text(label, s_assistant_text);
+            }
+            sign_animation_player_play_text(s_assistant_text);
+            break;
+        case CHAT_UI_EVENT_ERROR:
+            stop_thinking();
+            if (s_conversation_mode == CONVERSATION_MODE_LISTEN &&
+                s_listen_display_label != NULL) {
+                lv_label_set_text(s_listen_display_label,
+                                  event->text[0] != '\0'
+                                      ? event->text
+                                      : "Something went wrong. Try again.");
+            } else {
+                add_message(true,
+                            event->text[0] != '\0'
+                                ? event->text
+                                : "Something went wrong. Tap Retry.");
+            }
+            break;
+        case CHAT_UI_EVENT_WIFI:
+            if (s_wifi_label != NULL) {
+                if (s_conversation_mode == CONVERSATION_MODE_SIGN) {
+                    lv_label_set_text(s_wifi_label, "Local");
+                    lv_obj_set_style_text_color(s_wifi_label,
+                                                color_hex(0x3fb950),
+                                                LV_PART_MAIN);
+                    break;
+                }
+                const bool provisioning = strncmp(event->text, "Setup ", 6) == 0;
+                lv_label_set_text(s_wifi_label, provisioning ? "Setup" : event->text);
+                lv_obj_set_style_text_color(s_wifi_label,
+                                            event->state == CHAT_UI_OFFLINE
+                                                ? color_hex(0xff7b72)
+                                                : color_hex(0x3fb950),
+                                            LV_PART_MAIN);
+                if (provisioning) {
+                    show_setup_modal(event->text);
+                } else if (event->state != CHAT_UI_OFFLINE) {
+                    hide_setup_modal();
+                }
+            }
+            break;
+        case CHAT_UI_EVENT_PLAY_ANIMATION:
+            if (sign_animation_player_play_text(event->text) == 0) {
+                set_state(CHAT_UI_READY);
+                if (s_listen_display_label != NULL) {
+                    lv_label_set_text(s_listen_display_label,
+                                      "No supported animation was available.");
+                }
+            }
+            break;
+        case CHAT_UI_EVENT_SPEECH_TRANSCRIPT:
+            if (s_listen_transcript_label != NULL) {
+                lv_label_set_text(s_listen_transcript_label, event->text);
+            }
+            break;
+        case CHAT_UI_EVENT_SPEECH_DISPLAY:
+            if (s_listen_display_label != NULL) {
+                lv_label_set_text(s_listen_display_label, event->text);
+            }
+            break;
+        case CHAT_UI_EVENT_SPEECH_LEVEL:
+            if (s_listen_level_bar != NULL) {
+                lv_bar_set_value(s_listen_level_bar, event->progress_percent, LV_ANIM_ON);
+            }
+            break;
+        case CHAT_UI_EVENT_CLEAR:
+            sign_animation_player_stop();
+            clear_messages(true);
+            break;
+        case CHAT_UI_EVENT_STATE:
+        default:
+            break;
+    }
 }

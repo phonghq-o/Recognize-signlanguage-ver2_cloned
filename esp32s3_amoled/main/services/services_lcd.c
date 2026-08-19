@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
 #include "driver/i2c.h"
@@ -44,6 +45,7 @@ static lv_obj_t *s_air_mouse_screen = NULL;
 static lv_obj_t *s_resource_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
 static lv_obj_t *s_notice_label = NULL;
+static QueueHandle_t s_chat_ui_queue = NULL;
 static bool s_touch_active = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -96,7 +98,10 @@ static void style_status_label(lv_obj_t *label)
 esp_lcd_touch_handle_t tp = NULL;
 #endif
 
-#define EXAMPLE_LVGL_BUF_HEIGHT (EXAMPLE_LCD_V_RES / 4)
+// Smaller DMA strips leave enough contiguous internal RAM for the Wi-Fi
+// driver. Resolution and LVGL layout are unchanged; only flush granularity is
+// reduced from 112 to 56 display rows.
+#define EXAMPLE_LVGL_BUF_HEIGHT (EXAMPLE_LCD_V_RES / 8)
 #define EXAMPLE_LVGL_TICK_PERIOD_MS 2
 #define EXAMPLE_LVGL_TASK_MAX_DELAY_MS 500
 #define EXAMPLE_LVGL_TASK_MIN_DELAY_MS 1
@@ -263,6 +268,12 @@ static void example_lvgl_port_task(void *arg)
     {
         if (example_lvgl_lock(-1))
         {
+            if (s_chat_ui_queue != NULL) {
+                ChatUiEvent event = {};
+                while (xQueueReceive(s_chat_ui_queue, &event, 0) == pdTRUE) {
+                    ai_app_handle_chat_event(&event);
+                }
+            }
             task_delay_ms = lv_timer_handler();
             example_lvgl_unlock();
         }
@@ -276,6 +287,21 @@ static void example_lvgl_port_task(void *arg)
         }
         vTaskDelay(pdMS_TO_TICKS(task_delay_ms));
     }
+}
+
+bool lcd_service_post_chat_event(const ChatUiEvent *event)
+{
+    if (event == NULL || s_chat_ui_queue == NULL) {
+        return false;
+    }
+
+    if (xQueueSend(s_chat_ui_queue, event, 0) == pdTRUE) {
+        return true;
+    }
+
+    ChatUiEvent discarded = {};
+    xQueueReceive(s_chat_ui_queue, &discarded, 0);
+    return xQueueSend(s_chat_ui_queue, event, 0) == pdTRUE;
 }
 
 
@@ -434,6 +460,14 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
 {
     (void)cfg;
 
+    if (s_chat_ui_queue == NULL) {
+        s_chat_ui_queue = xQueueCreate(24, sizeof(ChatUiEvent));
+        if (s_chat_ui_queue == NULL) {
+            ESP_LOGE(TAG, "Create chat UI queue failed");
+            return false;
+        }
+    }
+
     esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_NONE);
     esp_log_level_set("FT5x06", ESP_LOG_NONE);
     static lv_disp_draw_buf_t disp_buf;
@@ -517,7 +551,8 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
 
 #if EXAMPLE_USE_TOUCH
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
-    const esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
+    esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
+    tp_io_config.scl_speed_hz = 0; // Required to be 0 for legacy I2C driver in ESP-IDF v5.2
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c((esp_lcd_i2c_bus_handle_t)TOUCH_HOST, &tp_io_config, &tp_io_handle));
 
     const esp_lcd_touch_config_t tp_cfg = {
@@ -684,7 +719,9 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             .screen_w = EXAMPLE_LCD_H_RES,
             .screen_h = EXAMPLE_LCD_V_RES,
         };
-        ai_app_create(s_home_screen, s_ai_screen, &ai_cfg);
+        if (!ai_app_create(s_home_screen, s_ai_screen, &ai_cfg)) {
+            ESP_LOGE(TAG, "Conversation UI creation failed");
+        }
 
         s_home_time_label = lv_label_create(s_home_screen);
         style_status_label(s_home_time_label);

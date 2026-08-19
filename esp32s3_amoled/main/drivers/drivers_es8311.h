@@ -48,6 +48,10 @@ typedef struct AudioPlaybackStats {
 
 bool audio_codec_driver_init(const AudioCodecConfig *cfg);
 bool audio_codec_driver_echo_once(size_t buffer_size, TickType_t timeout_ticks);
+bool audio_codec_driver_read_pcm(void *buffer,
+                                 size_t buffer_size,
+                                 size_t *bytes_read,
+                                 TickType_t timeout_ticks);
 bool audio_codec_driver_preload_pcm(const uint8_t *pcm_data, size_t pcm_size, size_t *bytes_preloaded);
 bool audio_codec_driver_play_pcm(const uint8_t *pcm_data, size_t pcm_size, TickType_t timeout_ticks);
 void audio_codec_driver_get_playback_stats(AudioPlaybackStats *out);
