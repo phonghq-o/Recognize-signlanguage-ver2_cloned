@@ -6,6 +6,8 @@
 
 #include "esp_log.h"
 
+#include "services_sd_animation_assets.h"
+
 #define SIGN_QUEUE_CAPACITY 24
 #define SIGN_TIMER_PERIOD_MS 33
 #define SIGN_STAGE_WIDTH 320
@@ -17,6 +19,15 @@ typedef enum {
     SIGN_ANIMATION_NO,
     SIGN_ANIMATION_HELP,
     SIGN_ANIMATION_THANKS,
+    SIGN_ANIMATION_PLEASE,
+    SIGN_ANIMATION_SORRY,
+    SIGN_ANIMATION_STOP,
+    SIGN_ANIMATION_MORE,
+    SIGN_ANIMATION_ME,
+    SIGN_ANIMATION_YOU,
+    SIGN_ANIMATION_WANT,
+    SIGN_ANIMATION_NEED,
+    SIGN_ANIMATION_EAT,
     SIGN_ANIMATION_COUNT
 } SignAnimationId;
 
@@ -24,7 +35,9 @@ typedef enum {
     HAND_OPEN = 0,
     HAND_FIST,
     HAND_PINCH,
-    HAND_FLAT
+    HAND_FLAT,
+    HAND_INDEX,
+    HAND_THUMBS_UP
 } HandShape;
 
 typedef struct {
@@ -55,6 +68,7 @@ typedef struct {
 typedef struct {
     lv_obj_t *root;
     lv_obj_t *palm;
+    lv_obj_t *thumb;
     lv_obj_t *fingers[3];
 } AvatarHand;
 
@@ -70,15 +84,16 @@ static const AvatarPose NEUTRAL_POSE =
     POSE(126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN);
 
 /*
- * These motions are deliberately labelled as a visual prototype.  They show
- * the complete text->token->animation pipeline, but must be replaced or
- * reviewed by fluent signers before being presented as ASL/VSL translations.
+ * ASL-alpha reference motions. They are a deliberately compact 2D rendition
+ * of the listed concepts, built from public instructional references. A fluent
+ * ASL signer must review the handshape, orientation, movement, and non-manual
+ * markers before this pack is described as an accessibility interpreter.
  */
 static const SignKeyframe HELLO_FRAMES[] = {
-    FRAME(260, 126, 142, 132, 184, 210, 102, 205, 58, HAND_OPEN, HAND_OPEN),
-    FRAME(360, 126, 142, 132, 184, 238, 104, 275, 62, HAND_OPEN, HAND_OPEN),
-    FRAME(260, 126, 142, 132, 184, 210, 102, 205, 58, HAND_OPEN, HAND_OPEN),
-    FRAME(360, 126, 142, 132, 184, 238, 104, 275, 62, HAND_OPEN, HAND_OPEN),
+    FRAME(240, 126, 142, 132, 184, 194, 116, 198, 76, HAND_OPEN, HAND_OPEN),
+    FRAME(280, 126, 142, 132, 184, 212, 96, 236, 76, HAND_OPEN, HAND_OPEN),
+    FRAME(280, 126, 142, 132, 184, 204, 90, 256, 84, HAND_OPEN, HAND_OPEN),
+    FRAME(240, 126, 142, 132, 184, 212, 96, 236, 76, HAND_OPEN, HAND_OPEN),
     FRAME(300, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
 };
 
@@ -92,19 +107,17 @@ static const SignKeyframe YES_FRAMES[] = {
 };
 
 static const SignKeyframe NO_FRAMES[] = {
-    FRAME(260, 126, 142, 132, 184, 210, 112, 226, 76, HAND_OPEN, HAND_PINCH),
-    FRAME(220, 126, 142, 132, 184, 204, 114, 208, 82, HAND_OPEN, HAND_PINCH),
-    FRAME(220, 126, 142, 132, 184, 218, 112, 242, 76, HAND_OPEN, HAND_PINCH),
-    FRAME(220, 126, 142, 132, 184, 204, 114, 208, 82, HAND_OPEN, HAND_PINCH),
-    FRAME(220, 126, 142, 132, 184, 218, 112, 242, 76, HAND_OPEN, HAND_PINCH),
+    FRAME(220, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_OPEN),
+    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_PINCH),
+    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_OPEN),
+    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_PINCH),
     FRAME(300, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
 };
 
 static const SignKeyframe HELP_FRAMES[] = {
-    FRAME(300, 142, 142, 158, 166, 184, 140, 162, 150, HAND_FLAT, HAND_FIST),
-    FRAME(380, 140, 120, 158, 134, 182, 118, 162, 118, HAND_FLAT, HAND_FIST),
-    FRAME(300, 142, 142, 158, 166, 184, 140, 162, 150, HAND_FLAT, HAND_FIST),
-    FRAME(380, 140, 120, 158, 134, 182, 118, 162, 118, HAND_FLAT, HAND_FIST),
+    FRAME(260, 144, 150, 164, 160, 182, 142, 168, 144, HAND_FLAT, HAND_THUMBS_UP),
+    FRAME(420, 142, 128, 164, 132, 184, 118, 170, 110, HAND_FLAT, HAND_THUMBS_UP),
+    FRAME(280, 144, 150, 164, 160, 182, 142, 168, 144, HAND_FLAT, HAND_THUMBS_UP),
     FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
 };
 
@@ -116,12 +129,84 @@ static const SignKeyframe THANKS_FRAMES[] = {
     FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
 };
 
+static const SignKeyframe PLEASE_FRAMES[] = {
+    FRAME(240, 126, 142, 132, 184, 190, 138, 188, 142, HAND_OPEN, HAND_FLAT),
+    FRAME(200, 126, 142, 132, 184, 202, 132, 208, 148, HAND_OPEN, HAND_FLAT),
+    FRAME(200, 126, 142, 132, 184, 202, 148, 198, 160, HAND_OPEN, HAND_FLAT),
+    FRAME(200, 126, 142, 132, 184, 186, 154, 178, 154, HAND_OPEN, HAND_FLAT),
+    FRAME(200, 126, 142, 132, 184, 178, 140, 184, 138, HAND_OPEN, HAND_FLAT),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe SORRY_FRAMES[] = {
+    FRAME(240, 126, 142, 132, 184, 188, 140, 188, 142, HAND_OPEN, HAND_FIST),
+    FRAME(200, 126, 142, 132, 184, 202, 134, 206, 148, HAND_OPEN, HAND_FIST),
+    FRAME(200, 126, 142, 132, 184, 202, 150, 196, 160, HAND_OPEN, HAND_FIST),
+    FRAME(200, 126, 142, 132, 184, 184, 154, 178, 150, HAND_OPEN, HAND_FIST),
+    FRAME(200, 126, 142, 132, 184, 178, 140, 184, 138, HAND_OPEN, HAND_FIST),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe STOP_FRAMES[] = {
+    FRAME(220, 116, 128, 142, 118, 202, 136, 218, 142, HAND_FLAT, HAND_FLAT),
+    FRAME(220, 116, 128, 142, 118, 186, 128, 170, 122, HAND_FLAT, HAND_FLAT),
+    FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe MORE_FRAMES[] = {
+    FRAME(220, 136, 144, 150, 154, 184, 144, 202, 154, HAND_PINCH, HAND_PINCH),
+    FRAME(260, 144, 142, 164, 150, 176, 142, 180, 150, HAND_PINCH, HAND_PINCH),
+    FRAME(260, 136, 144, 150, 154, 184, 144, 202, 154, HAND_PINCH, HAND_PINCH),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe ME_FRAMES[] = {
+    FRAME(220, 126, 142, 132, 184, 188, 140, 184, 144, HAND_OPEN, HAND_INDEX),
+    FRAME(340, 126, 142, 132, 184, 188, 140, 184, 144, HAND_OPEN, HAND_INDEX),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe YOU_FRAMES[] = {
+    FRAME(220, 126, 142, 132, 184, 194, 132, 204, 122, HAND_OPEN, HAND_INDEX),
+    FRAME(320, 126, 142, 132, 184, 222, 112, 264, 100, HAND_OPEN, HAND_INDEX),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe WANT_FRAMES[] = {
+    FRAME(240, 112, 130, 92, 128, 208, 130, 228, 128, HAND_OPEN, HAND_OPEN),
+    FRAME(320, 126, 142, 148, 154, 194, 142, 172, 154, HAND_OPEN, HAND_OPEN),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe NEED_FRAMES[] = {
+    FRAME(220, 116, 132, 102, 116, 204, 132, 218, 116, HAND_OPEN, HAND_OPEN),
+    FRAME(260, 128, 156, 138, 164, 192, 156, 182, 164, HAND_FIST, HAND_FIST),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
+static const SignKeyframe EAT_FRAMES[] = {
+    FRAME(220, 126, 142, 132, 184, 214, 118, 224, 106, HAND_OPEN, HAND_PINCH),
+    FRAME(240, 126, 142, 132, 184, 196, 94, 190, 78, HAND_OPEN, HAND_PINCH),
+    FRAME(220, 126, 142, 132, 184, 214, 118, 224, 106, HAND_OPEN, HAND_PINCH),
+    FRAME(240, 126, 142, 132, 184, 196, 94, 190, 78, HAND_OPEN, HAND_PINCH),
+    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
+};
+
 static const SignAnimation ANIMATIONS[] = {
     {SIGN_ANIMATION_HELLO, "HELLO", HELLO_FRAMES, ARRAY_SIZE(HELLO_FRAMES)},
     {SIGN_ANIMATION_YES, "YES", YES_FRAMES, ARRAY_SIZE(YES_FRAMES)},
     {SIGN_ANIMATION_NO, "NO", NO_FRAMES, ARRAY_SIZE(NO_FRAMES)},
     {SIGN_ANIMATION_HELP, "HELP", HELP_FRAMES, ARRAY_SIZE(HELP_FRAMES)},
     {SIGN_ANIMATION_THANKS, "THANKS", THANKS_FRAMES, ARRAY_SIZE(THANKS_FRAMES)},
+    {SIGN_ANIMATION_PLEASE, "PLEASE", PLEASE_FRAMES, ARRAY_SIZE(PLEASE_FRAMES)},
+    {SIGN_ANIMATION_SORRY, "SORRY", SORRY_FRAMES, ARRAY_SIZE(SORRY_FRAMES)},
+    {SIGN_ANIMATION_STOP, "STOP", STOP_FRAMES, ARRAY_SIZE(STOP_FRAMES)},
+    {SIGN_ANIMATION_MORE, "MORE", MORE_FRAMES, ARRAY_SIZE(MORE_FRAMES)},
+    {SIGN_ANIMATION_ME, "ME", ME_FRAMES, ARRAY_SIZE(ME_FRAMES)},
+    {SIGN_ANIMATION_YOU, "YOU", YOU_FRAMES, ARRAY_SIZE(YOU_FRAMES)},
+    {SIGN_ANIMATION_WANT, "WANT", WANT_FRAMES, ARRAY_SIZE(WANT_FRAMES)},
+    {SIGN_ANIMATION_NEED, "NEED", NEED_FRAMES, ARRAY_SIZE(NEED_FRAMES)},
+    {SIGN_ANIMATION_EAT, "EAT", EAT_FRAMES, ARRAY_SIZE(EAT_FRAMES)},
 };
 
 typedef struct {
@@ -148,6 +233,17 @@ static const SignAlias ALIASES[] = {
     {"thank", SIGN_ANIMATION_THANKS},
     {"thanks", SIGN_ANIMATION_THANKS},
     {"thankful", SIGN_ANIMATION_THANKS},
+    {"please", SIGN_ANIMATION_PLEASE},
+    {"sorry", SIGN_ANIMATION_SORRY},
+    {"stop", SIGN_ANIMATION_STOP},
+    {"more", SIGN_ANIMATION_MORE},
+    {"i", SIGN_ANIMATION_ME},
+    {"me", SIGN_ANIMATION_ME},
+    {"you", SIGN_ANIMATION_YOU},
+    {"want", SIGN_ANIMATION_WANT},
+    {"need", SIGN_ANIMATION_NEED},
+    {"eat", SIGN_ANIMATION_EAT},
+    {"food", SIGN_ANIMATION_EAT},
 };
 
 static lv_obj_t *s_overlay = NULL;
@@ -163,7 +259,17 @@ static AvatarHand s_left_hand = {};
 static AvatarHand s_right_hand = {};
 static lv_timer_t *s_timer = NULL;
 
-static SignAnimationId s_queue[SIGN_QUEUE_CAPACITY];
+static const SignAnimation *s_queue[SIGN_QUEUE_CAPACITY];
+static SignKeyframe s_sd_frames[SD_ANIMATION_MAX_FRAMES];
+/* The parsed asset is a stack object, so keep its display name in static
+ * storage for the LVGL timer which continues after the load function exits. */
+static char s_sd_word[SD_ANIMATION_NAME_MAX] = "SD";
+static SignAnimation s_sd_animation = {
+    .id = SIGN_ANIMATION_COUNT,
+    .word = s_sd_word,
+    .frames = s_sd_frames,
+    .frame_count = 0,
+};
 static size_t s_queue_count = 0;
 static size_t s_queue_index = 0;
 static size_t s_frame_index = 0;
@@ -217,11 +323,31 @@ static void set_hand_shape(AvatarHand *hand, HandShape shape)
 
     lv_obj_set_size(hand->palm, shape == HAND_FLAT ? 22 : 20, shape == HAND_FLAT ? 14 : 20);
     lv_obj_set_pos(hand->palm, shape == HAND_FLAT ? 4 : 5, shape == HAND_FLAT ? 18 : 14);
+    lv_obj_set_size(hand->thumb, 7, 15);
+    lv_obj_set_pos(hand->thumb, -1, 17);
+    set_finger_visible(hand->thumb, false);
     for (size_t i = 0; i < ARRAY_SIZE(hand->fingers); ++i) {
         set_finger_visible(hand->fingers[i], shape != HAND_FIST);
+        lv_obj_set_size(hand->fingers[i], 6, 18);
+        lv_obj_set_pos(hand->fingers[i], 5 + (int16_t)i * 7, i == 1 ? 0 : 2);
     }
 
-    if (shape == HAND_PINCH) {
+    if (shape == HAND_FIST) {
+        return;
+    }
+    if (shape == HAND_THUMBS_UP) {
+        for (size_t i = 0; i < ARRAY_SIZE(hand->fingers); ++i) {
+            set_finger_visible(hand->fingers[i], false);
+        }
+        set_finger_visible(hand->thumb, true);
+        lv_obj_set_size(hand->thumb, 8, 19);
+        lv_obj_set_pos(hand->thumb, 12, -4);
+    } else if (shape == HAND_INDEX) {
+        set_finger_visible(hand->fingers[1], false);
+        set_finger_visible(hand->fingers[2], false);
+        lv_obj_set_size(hand->fingers[0], 7, 21);
+        lv_obj_set_pos(hand->fingers[0], 12, -1);
+    } else if (shape == HAND_PINCH) {
         set_finger_visible(hand->fingers[2], false);
         lv_obj_set_pos(hand->fingers[0], 9, 4);
         lv_obj_set_pos(hand->fingers[1], 16, 7);
@@ -281,6 +407,16 @@ static AvatarHand create_hand(lv_obj_t *parent)
     lv_obj_set_style_border_width(hand.palm, 0, LV_PART_MAIN);
     lv_obj_clear_flag(hand.palm, LV_OBJ_FLAG_SCROLLABLE);
 
+    hand.thumb = lv_obj_create(hand.root);
+    lv_obj_set_size(hand.thumb, 7, 15);
+    lv_obj_set_pos(hand.thumb, -1, 17);
+    lv_obj_set_style_radius(hand.thumb, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(hand.thumb, color_hex(0xffc6a5), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(hand.thumb, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(hand.thumb, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(hand.thumb, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(hand.thumb, LV_OBJ_FLAG_HIDDEN);
+
     for (size_t i = 0; i < ARRAY_SIZE(hand.fingers); ++i) {
         hand.fingers[i] = lv_obj_create(hand.root);
         lv_obj_set_size(hand.fingers[i], 6, 18);
@@ -334,7 +470,7 @@ static size_t map_text_to_queue(const char *text)
             token[token_length] = '\0';
             SignAnimationId id;
             if (animation_for_token(token, &id) && s_queue_count < SIGN_QUEUE_CAPACITY) {
-                s_queue[s_queue_count++] = id;
+                s_queue[s_queue_count++] = animation_for_id(id);
             }
             token_length = 0;
             token[0] = '\0';
@@ -353,7 +489,7 @@ static void update_sequence_label(void)
     }
     char sequence[96] = {};
     for (size_t i = 0; i < s_queue_count; ++i) {
-        const SignAnimation *animation = animation_for_id(s_queue[i]);
+        const SignAnimation *animation = s_queue[i];
         if (i > 0) {
             strlcat(sequence, "  ", sizeof(sequence));
         }
@@ -386,7 +522,7 @@ static void begin_current_animation(void)
         return;
     }
 
-    const SignAnimation *animation = animation_for_id(s_queue[s_queue_index]);
+    const SignAnimation *animation = s_queue[s_queue_index];
     s_frame_index = 0;
     s_from_pose = NEUTRAL_POSE;
     s_to_pose = animation->frames[0].pose;
@@ -408,7 +544,7 @@ static void animation_timer_cb(lv_timer_t *timer)
         return;
     }
 
-    const SignAnimation *animation = animation_for_id(s_queue[s_queue_index]);
+    const SignAnimation *animation = s_queue[s_queue_index];
     const SignKeyframe *frame = &animation->frames[s_frame_index];
     const uint32_t elapsed = lv_tick_elaps(s_transition_started_at);
     const uint32_t amount = elapsed >= frame->duration_ms
@@ -617,6 +753,55 @@ size_t sign_animation_player_play_text(const char *text)
         ESP_LOGI(TAG, "No supported sign words in assistant text");
     }
     return mapped;
+}
+
+bool sign_animation_player_play_sd_asset(const char *asset_name)
+{
+    if (s_overlay == NULL || asset_name == NULL) {
+        ESP_LOGE(TAG, "Animation player is not available");
+        return false;
+    }
+
+    ESP_LOGI(TAG, "Loading SD animation asset '%s'", asset_name);
+
+    SdAnimationAsset asset = {};
+    uint32_t read_parse_ms = 0;
+    size_t bytes = 0;
+    if (!sd_animation_assets_load(asset_name, &asset, &read_parse_ms, &bytes)) {
+        lv_label_set_text(s_word_label, "SD asset failed");
+        return false;
+    }
+
+    for (size_t index = 0; index < asset.frame_count; ++index) {
+        const SdAnimationFrame *source = &asset.frames[index];
+        s_sd_frames[index] = (SignKeyframe){
+            .pose = {
+                .left_elbow_x = source->left_elbow_x,
+                .left_elbow_y = source->left_elbow_y,
+                .left_hand_x = source->left_hand_x,
+                .left_hand_y = source->left_hand_y,
+                .right_elbow_x = source->right_elbow_x,
+                .right_elbow_y = source->right_elbow_y,
+                .right_hand_x = source->right_hand_x,
+                .right_hand_y = source->right_hand_y,
+                .left_shape = (HandShape)source->left_shape,
+                .right_shape = (HandShape)source->right_shape,
+            },
+            .duration_ms = source->duration_ms,
+        };
+    }
+    strlcpy(s_sd_word, asset.word, sizeof(s_sd_word));
+    s_sd_animation.word = s_sd_word;
+    s_sd_animation.frame_count = asset.frame_count;
+    s_queue_count = 1;
+    s_queue[0] = &s_sd_animation;
+    ESP_LOGI(TAG,
+             "SD animation ready: %s (%u bytes, load=%u ms)",
+             s_sd_word,
+             (unsigned)bytes,
+             (unsigned)read_parse_ms);
+    start_queue();
+    return true;
 }
 
 void sign_animation_player_stop(void)

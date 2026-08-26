@@ -1,5 +1,23 @@
 menu "AURA Gesture Chat"
 
+choice AURA_FIRMWARE_PROFILE
+    prompt "AURA firmware product profile"
+    default AURA_PROFILE_ASSISTIVE_CORE
+    help
+        Select exactly one product image. The gesture/BLE image keeps the
+        offline gesture, speech, GATT, and HID features but contains no cloud
+        conversation stack. The assistive-core image keeps gesture inference,
+        AI Chat, and speech-to-sign conversation while omitting Bluetooth,
+        Air Mouse, and diagnostic applications.
+
+config AURA_PROFILE_GESTURE_BLE
+    bool "Gesture + BLE (offline, no AI Chat or bidirectional conversation)"
+
+config AURA_PROFILE_ASSISTIVE_CORE
+    bool "Assistive core (AI Chat + bidirectional conversation, no BLE)"
+
+endchoice
+
 config AURA_BACKEND_URL
     string "AURA chat endpoint"
     default "https://api.aura-device.com/v1/chat/turn"
@@ -27,6 +45,7 @@ config AURA_SETUP_PASSWORD
 
 config AURA_SERIAL_CHAT_TEST
     bool "Enable development serial chat commands"
+    depends on AURA_PROFILE_ASSISTIVE_CORE
     default n
     help
         Adds a UART console that can inject synthetic gesture prompts and print

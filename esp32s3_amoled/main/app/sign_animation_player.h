@@ -31,6 +31,10 @@ bool sign_animation_player_create(lv_obj_t *parent,
  */
 size_t sign_animation_player_play_text(const char *text);
 
+/* Loads /sdcard/<asset_name>.ani synchronously on the LCD task and
+ * immediately plays it. Intended for the removable-asset prototype. */
+bool sign_animation_player_play_sd_asset(const char *asset_name);
+
 void sign_animation_player_stop(void);
 bool sign_animation_player_is_playing(void);
 void sign_animation_player_set_finished_callback(SignAnimationFinishedCallback callback,

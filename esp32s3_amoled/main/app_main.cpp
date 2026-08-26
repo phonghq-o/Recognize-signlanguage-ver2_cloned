@@ -15,16 +15,22 @@
 #include "services_audio.h"
 #include "services_rtc.h"
 #include "services_battery.h"
-#include "services_ble_gatt.h"
-#include "services_ble_mode.h"
 #include "services_ai.h"
 #include "services_calibration.h"
+
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
+#include "services_ble_gatt.h"
+#include "services_ble_mode.h"
+#endif
+
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 #include "services_utterance.h"
 #include "services_wifi.h"
 #include "services_chat.h"
 #include "services_speech.h"
 #include "services_ota.h"
 #include "services_debug_console.h"
+#endif
 
 extern "C" void app_main() {
     esp_err_t nvs_ret = nvs_flash_init();
@@ -37,6 +43,8 @@ extern "C" void app_main() {
         vTaskDelete(nullptr);
     }
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
+    ESP_LOGI("APP", "Firmware profile: GESTURE_BLE");
     BleGattServiceConfig ble_cfg = {};
     ble_cfg.device_name = "ESP32S3_GATT";
     ble_cfg.service_uuid = 0x00FF;
@@ -45,7 +53,9 @@ extern "C" void app_main() {
 
     ble_mode_set_force_reinit(true);
     ble_mode_set_gatt_config(&ble_cfg);
-
+#else
+    ESP_LOGI("APP", "Firmware profile: ASSISTIVE_CORE");
+#endif
 
     ImuConfig imu_cfg = {};
     imu_cfg.i2c_port = I2C_NUM_0;
@@ -157,8 +167,9 @@ extern "C" void app_main() {
     ESP_LOGW("APP", "Serial chat test: calibration task disabled");
 #endif
 
-    // Reserve the radio driver's internal buffers before LVGL and TFLM consume
-    // the remaining heap. The service stays disabled until a chat mode needs it.
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
+    // Reserve the Wi-Fi driver's internal buffers before LVGL and TFLM consume
+    // the remaining heap. The service stays disabled until conversation needs it.
     WifiServiceConfig wifi_cfg = {};
     wifi_cfg.portal_password = CONFIG_AURA_SETUP_PASSWORD;
     wifi_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
@@ -170,6 +181,7 @@ extern "C" void app_main() {
         ESP_LOGE("APP", "Wi-Fi service start failed");
         vTaskDelete(nullptr);
     }
+#endif
 
     LcdServiceConfig lcd_cfg = {};
     lcd_cfg.task_stack_bytes = 4096;
@@ -221,7 +233,11 @@ extern "C" void app_main() {
     ai_cfg.prefer_psram = true;
     ai_cfg.interval_ms = 20;
     ai_cfg.confidence_threshold = 0.98f;
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     ai_cfg.chat_mode = true;
+#else
+    ai_cfg.chat_mode = false;
+#endif
 
     if (!ai_service_start(&ai_cfg)) {
         ESP_LOGE("APP", "AI architecture service start failed");
@@ -231,6 +247,7 @@ extern "C" void app_main() {
     ESP_LOGW("APP", "Serial chat test: TinyML inference disabled");
 #endif
 
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     UtteranceServiceConfig utterance_cfg = {};
     utterance_cfg.endpoint_timeout_ms = 1000;
     utterance_cfg.stable_prediction_count = 2;
@@ -281,6 +298,7 @@ extern "C" void app_main() {
     if (!debug_console_service_start()) {
         ESP_LOGE("APP", "Development serial chat console start failed");
     }
+#endif
 #endif
 
 }

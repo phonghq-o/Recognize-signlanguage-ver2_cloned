@@ -5,3 +5,11 @@ esp32s3_amoled/dependencies.lock
 !/thesis/sections/thesis.pdf
 !/thesis/sections/present.pdf
 
+# Backend secrets
+/backend/.env
+/backend/.env.*
+!/backend/.env.example
+
+# Reproducible ESP32-S3 product-profile build outputs
+/esp32s3_amoled/build-gesture-ble/
+/esp32s3_amoled/build-assistive-core/

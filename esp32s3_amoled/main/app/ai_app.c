@@ -21,11 +21,13 @@ typedef struct {
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_ai_screen = NULL;
 static lv_obj_t *s_ai_icon = NULL;
+static lv_obj_t *s_title_label = NULL;
 static lv_obj_t *s_message_list = NULL;
 static lv_obj_t *s_composer = NULL;
 static lv_obj_t *s_listen_panel = NULL;
 static lv_obj_t *s_sign_tab = NULL;
 static lv_obj_t *s_listen_tab = NULL;
+static lv_obj_t *s_assist_tab = NULL;
 static lv_obj_t *s_record_button = NULL;
 static lv_obj_t *s_record_button_label = NULL;
 static lv_obj_t *s_listen_transcript_label = NULL;
@@ -48,7 +50,8 @@ static lv_timer_t *s_open_timer = NULL;
 
 typedef enum {
     CONVERSATION_MODE_SIGN,
-    CONVERSATION_MODE_LISTEN
+    CONVERSATION_MODE_LISTEN,
+    CONVERSATION_MODE_ASSISTANT
 } ConversationMode;
 
 static ConversationMode s_conversation_mode = CONVERSATION_MODE_SIGN;
@@ -64,6 +67,59 @@ static void style_plain_container(lv_obj_t *obj)
     lv_obj_set_style_border_width(obj, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(obj, 0, LV_PART_MAIN);
     lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+static void message_opa_anim_cb(void *object, int32_t value)
+{
+    lv_obj_set_style_opa((lv_obj_t *)object, (lv_opa_t)value, LV_PART_MAIN);
+}
+
+static void message_translate_anim_cb(void *object, int32_t value)
+{
+    lv_obj_set_style_translate_y((lv_obj_t *)object, (lv_coord_t)value, LV_PART_MAIN);
+}
+
+static void message_zoom_anim_cb(void *object, int32_t value)
+{
+    lv_obj_set_style_transform_zoom((lv_obj_t *)object, (lv_coord_t)value, LV_PART_MAIN);
+}
+
+static void animate_message_entrance(lv_obj_t *row, lv_obj_t *bubble)
+{
+    if (row == NULL || bubble == NULL) {
+        return;
+    }
+
+    lv_obj_set_style_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_translate_y(row, 8, LV_PART_MAIN);
+    lv_obj_set_style_transform_zoom(bubble, 246, LV_PART_MAIN);
+
+    lv_anim_t opacity;
+    lv_anim_init(&opacity);
+    lv_anim_set_var(&opacity, row);
+    lv_anim_set_exec_cb(&opacity, message_opa_anim_cb);
+    lv_anim_set_values(&opacity, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_time(&opacity, 180);
+    lv_anim_set_path_cb(&opacity, lv_anim_path_ease_out);
+    lv_anim_start(&opacity);
+
+    lv_anim_t translate;
+    lv_anim_init(&translate);
+    lv_anim_set_var(&translate, row);
+    lv_anim_set_exec_cb(&translate, message_translate_anim_cb);
+    lv_anim_set_values(&translate, 8, 0);
+    lv_anim_set_time(&translate, 220);
+    lv_anim_set_path_cb(&translate, lv_anim_path_ease_out);
+    lv_anim_start(&translate);
+
+    lv_anim_t zoom;
+    lv_anim_init(&zoom);
+    lv_anim_set_var(&zoom, bubble);
+    lv_anim_set_exec_cb(&zoom, message_zoom_anim_cb);
+    lv_anim_set_values(&zoom, 246, 256);
+    lv_anim_set_time(&zoom, 240);
+    lv_anim_set_path_cb(&zoom, lv_anim_path_overshoot);
+    lv_anim_start(&zoom);
 }
 
 static const char *state_text(ChatUiState state)
@@ -199,6 +255,7 @@ static lv_obj_t *add_message(bool assistant, const char *text)
     ++s_message_count;
 
     lv_obj_update_layout(s_message_list);
+    animate_message_entrance(row, bubble);
     if (follow_bottom) {
         lv_obj_scroll_to_view(row, LV_ANIM_ON);
     }
@@ -217,7 +274,7 @@ static void clear_messages(bool show_welcome)
     s_message_count = 0;
     s_assistant_text[0] = '\0';
     if (show_welcome) {
-        add_message(true, "Sign your message. Pause for one second and AURA will show and speak it.");
+        add_message(true, "Sign a message. Pause for one second when finished.");
     }
 }
 
@@ -409,6 +466,13 @@ static void set_conversation_mode(ConversationMode mode)
     sign_animation_player_stop();
     style_mode_tab(s_sign_tab, mode == CONVERSATION_MODE_SIGN);
     style_mode_tab(s_listen_tab, mode == CONVERSATION_MODE_LISTEN);
+    style_mode_tab(s_assist_tab, mode == CONVERSATION_MODE_ASSISTANT);
+    if (s_title_label != NULL) {
+        lv_label_set_text(s_title_label,
+                          mode == CONVERSATION_MODE_ASSISTANT
+                              ? "AI Assist"
+                              : "Conversation");
+    }
     if (mode == CONVERSATION_MODE_SIGN) {
         speech_service_cancel();
         radio_mode_leave_chat();
@@ -427,7 +491,7 @@ static void set_conversation_mode(ConversationMode mode)
             lv_label_set_text(s_wifi_label, "Local");
             lv_obj_set_style_text_color(s_wifi_label, color_hex(0x3fb950), LV_PART_MAIN);
         }
-    } else {
+    } else if (mode == CONVERSATION_MODE_LISTEN) {
         chat_service_cancel();
         radio_mode_enter_chat();
         utterance_service_set_enabled(false);
@@ -439,6 +503,24 @@ static void set_conversation_mode(ConversationMode mode)
         }
         if (s_listen_panel != NULL) {
             lv_obj_clear_flag(s_listen_panel, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_wifi_label != NULL) {
+            lv_label_set_text(s_wifi_label, "Wi-Fi...");
+            lv_obj_set_style_text_color(s_wifi_label, color_hex(0x8b949e), LV_PART_MAIN);
+        }
+    } else {
+        speech_service_cancel();
+        radio_mode_enter_chat();
+        chat_service_set_mode(CHAT_SERVICE_ASSISTANT);
+        utterance_service_set_enabled(true);
+        if (s_message_list != NULL) {
+            lv_obj_clear_flag(s_message_list, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_composer != NULL) {
+            lv_obj_clear_flag(s_composer, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (s_listen_panel != NULL) {
+            lv_obj_add_flag(s_listen_panel, LV_OBJ_FLAG_HIDDEN);
         }
         if (s_wifi_label != NULL) {
             lv_label_set_text(s_wifi_label, "Wi-Fi...");
@@ -458,6 +540,12 @@ static void listen_tab_event_cb(lv_event_t *event)
 {
     (void)event;
     set_conversation_mode(CONVERSATION_MODE_LISTEN);
+}
+
+static void assist_tab_event_cb(lv_event_t *event)
+{
+    (void)event;
+    set_conversation_mode(CONVERSATION_MODE_ASSISTANT);
 }
 
 static void record_button_event_cb(lv_event_t *event)
@@ -544,11 +632,11 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     lv_label_set_text(back_label, LV_SYMBOL_LEFT);
     lv_obj_center(back_label);
 
-    lv_obj_t *title = lv_label_create(header);
-    lv_label_set_text(title, "Conversation");
-    lv_obj_set_style_text_color(title, color_hex(0xf0f6fc), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_18, LV_PART_MAIN);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 44, 2);
+    s_title_label = lv_label_create(header);
+    lv_label_set_text(s_title_label, "Conversation");
+    lv_obj_set_style_text_color(s_title_label, color_hex(0xf0f6fc), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_title_label, &lv_font_montserrat_18, LV_PART_MAIN);
+    lv_obj_align(s_title_label, LV_ALIGN_TOP_LEFT, 44, 2);
 
     s_state_label = lv_label_create(header);
     lv_label_set_text(s_state_label, "Ready");
@@ -579,9 +667,9 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     lv_obj_set_size(mode_bar, cfg->screen_w - 16, 36);
     style_plain_container(mode_bar);
     lv_obj_set_flex_flow(mode_bar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(mode_bar, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_column(mode_bar, 6, LV_PART_MAIN);
     s_sign_tab = lv_btn_create(mode_bar);
-    lv_obj_set_size(s_sign_tab, 168, 34);
+    lv_obj_set_size(s_sign_tab, 112, 34);
     lv_obj_set_style_radius(s_sign_tab, 10, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(s_sign_tab, 0, LV_PART_MAIN);
     lv_obj_add_event_cb(s_sign_tab, sign_tab_event_cb, LV_EVENT_CLICKED, NULL);
@@ -590,7 +678,7 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     lv_obj_set_style_text_font(sign_tab_label, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_center(sign_tab_label);
     s_listen_tab = lv_btn_create(mode_bar);
-    lv_obj_set_size(s_listen_tab, 168, 34);
+    lv_obj_set_size(s_listen_tab, 112, 34);
     lv_obj_set_style_radius(s_listen_tab, 10, LV_PART_MAIN);
     lv_obj_set_style_shadow_width(s_listen_tab, 0, LV_PART_MAIN);
     lv_obj_add_event_cb(s_listen_tab, listen_tab_event_cb, LV_EVENT_CLICKED, NULL);
@@ -598,6 +686,15 @@ bool ai_app_create(lv_obj_t *home_screen, lv_obj_t *ai_screen, const AiAppConfig
     lv_label_set_text(listen_tab_label, "Listen");
     lv_obj_set_style_text_font(listen_tab_label, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_center(listen_tab_label);
+    s_assist_tab = lv_btn_create(mode_bar);
+    lv_obj_set_size(s_assist_tab, 112, 34);
+    lv_obj_set_style_radius(s_assist_tab, 10, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(s_assist_tab, 0, LV_PART_MAIN);
+    lv_obj_add_event_cb(s_assist_tab, assist_tab_event_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *assist_tab_label = lv_label_create(s_assist_tab);
+    lv_label_set_text(assist_tab_label, "AI Chat");
+    lv_obj_set_style_text_font(assist_tab_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_center(assist_tab_label);
 
     s_message_list = lv_obj_create(s_ai_screen);
     lv_obj_set_pos(s_message_list, 8, 82);
@@ -823,7 +920,9 @@ void ai_app_handle_chat_event(const ChatUiEvent *event)
                         sizeof(s_assistant_text));
                 lv_label_set_text(label, s_assistant_text);
             }
-            sign_animation_player_play_text(s_assistant_text);
+            if (s_conversation_mode != CONVERSATION_MODE_ASSISTANT) {
+                sign_animation_player_play_text(s_assistant_text);
+            }
             break;
         case CHAT_UI_EVENT_ERROR:
             stop_thinking();
@@ -864,11 +963,31 @@ void ai_app_handle_chat_event(const ChatUiEvent *event)
             }
             break;
         case CHAT_UI_EVENT_PLAY_ANIMATION:
+            /* Debug and backend-triggered animations can arrive while Home is
+             * active. The player is a child of the AI screen, so reveal that
+             * screen before starting it instead of animating an invisible
+             * overlay. */
+            if (s_ai_screen != NULL && lv_scr_act() != s_ai_screen) {
+                lv_scr_load(s_ai_screen);
+            }
             if (sign_animation_player_play_text(event->text) == 0) {
                 set_state(CHAT_UI_READY);
                 if (s_listen_display_label != NULL) {
                     lv_label_set_text(s_listen_display_label,
                                       "No supported animation was available.");
+                }
+            }
+            break;
+        case CHAT_UI_EVENT_PLAY_SD_ANIMATION:
+            /* The serial SD test is normally launched from Home. */
+            if (s_ai_screen != NULL && lv_scr_act() != s_ai_screen) {
+                lv_scr_load(s_ai_screen);
+            }
+            if (!sign_animation_player_play_sd_asset(event->text)) {
+                set_state(CHAT_UI_READY);
+                if (s_listen_display_label != NULL) {
+                    lv_label_set_text(s_listen_display_label,
+                                      "SD animation could not load. Check card and asset.");
                 }
             }
             break;

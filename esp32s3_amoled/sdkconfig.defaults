@@ -11,6 +11,13 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
 CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+# TLS buffers live in PSRAM on this display-heavy build.  ESP32-S3 hardware
+# AES cannot DMA from PSRAM and needs internal bounce buffers; at runtime the
+# fragmented internal heap may not have enough contiguous DMA memory.  Use
+# software AES so encrypted uploads can operate directly on the PSRAM buffers.
+CONFIG_MBEDTLS_HARDWARE_AES=n
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_FREERTOS_HZ=1000

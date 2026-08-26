@@ -24,28 +24,36 @@
 
 #include "esp_io_expander_tca9554.h"
 #include "hal.h"
-#include "log_app.h"
 #include "setting_app.h"
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
+#include "log_app.h"
 #include "ble_app.h"
 #include "air_mouse_app.h"
 #include "resource_app.h"
+#elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 #include "ai_app.h"
+#endif
 
 static const char *TAG = "example";
 static SemaphoreHandle_t lvgl_mux = NULL;
 static lv_obj_t *s_home_battery_label = NULL;
 static lv_obj_t *s_home_time_label = NULL;
+static lv_obj_t *s_home_screen = NULL;
+static lv_obj_t *s_setting_screen = NULL;
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
 static lv_obj_t *s_log_battery_label = NULL;
 static lv_obj_t *s_log_time_label = NULL;
-static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_log_screen = NULL;
-static lv_obj_t *s_setting_screen = NULL;
 static lv_obj_t *s_ble_screen = NULL;
 static lv_obj_t *s_air_mouse_screen = NULL;
 static lv_obj_t *s_resource_screen = NULL;
+#elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 static lv_obj_t *s_ai_screen = NULL;
+#endif
 static lv_obj_t *s_notice_label = NULL;
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 static QueueHandle_t s_chat_ui_queue = NULL;
+#endif
 static bool s_touch_active = false;
 static int16_t s_touch_start_x = 0;
 static int16_t s_touch_start_y = 0;
@@ -219,19 +227,25 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
             int16_t dy = (int16_t)(s_touch_last_y - s_touch_start_y);
             int16_t swipe_start_min_y = (int16_t)(EXAMPLE_LCD_V_RES - 80);
             if (s_touch_start_y >= swipe_start_min_y && dy < -60 && abs(dx) < 120) {
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
                 if (lv_scr_act() == log_app_get_screen()) {
                     log_app_request_close();
-                } else if (lv_scr_act() == setting_app_get_screen()) {
+                } else
+#endif
+                if (lv_scr_act() == setting_app_get_screen()) {
                     setting_app_block_save(300);
                     setting_app_request_close();
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
                 } else if (lv_scr_act() == ble_app_get_screen()) {
                     ble_app_request_close();
                 } else if (lv_scr_act() == air_mouse_app_get_screen()) {
                     air_mouse_app_request_close();
                 } else if (lv_scr_act() == resource_app_get_screen()) {
                     resource_app_request_close();
+#elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
                 } else if (lv_scr_act() == ai_app_get_screen()) {
                     ai_app_request_close();
+#endif
                 }
             }
         }
@@ -268,12 +282,14 @@ static void example_lvgl_port_task(void *arg)
     {
         if (example_lvgl_lock(-1))
         {
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
             if (s_chat_ui_queue != NULL) {
                 ChatUiEvent event = {};
                 while (xQueueReceive(s_chat_ui_queue, &event, 0) == pdTRUE) {
                     ai_app_handle_chat_event(&event);
                 }
             }
+#endif
             task_delay_ms = lv_timer_handler();
             example_lvgl_unlock();
         }
@@ -291,6 +307,7 @@ static void example_lvgl_port_task(void *arg)
 
 bool lcd_service_post_chat_event(const ChatUiEvent *event)
 {
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     if (event == NULL || s_chat_ui_queue == NULL) {
         return false;
     }
@@ -302,6 +319,10 @@ bool lcd_service_post_chat_event(const ChatUiEvent *event)
     ChatUiEvent discarded = {};
     xQueueReceive(s_chat_ui_queue, &discarded, 0);
     return xQueueSend(s_chat_ui_queue, event, 0) == pdTRUE;
+#else
+    (void)event;
+    return false;
+#endif
 }
 
 
@@ -319,16 +340,20 @@ void lcd_service_set_battery_percent(int percent)
         if (s_home_battery_label != NULL) {
             lv_label_set_text(s_home_battery_label, "BAT: --");
         }
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         if (s_log_battery_label != NULL) {
             lv_label_set_text(s_log_battery_label, "BAT: --");
         }
+#endif
     } else {
         if (s_home_battery_label != NULL) {
             lv_label_set_text_fmt(s_home_battery_label, "BAT: %d%%", percent);
         }
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         if (s_log_battery_label != NULL) {
             lv_label_set_text_fmt(s_log_battery_label, "BAT: %d%%", percent);
         }
+#endif
     }
 
     example_lvgl_unlock();
@@ -352,6 +377,7 @@ void lcd_service_set_time(uint8_t hour, uint8_t minute, uint8_t second)
                               (unsigned)second);
     }
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
     if (s_log_time_label != NULL) {
         lv_label_set_text_fmt(s_log_time_label,
                               "%02u:%02u:%02u",
@@ -359,12 +385,14 @@ void lcd_service_set_time(uint8_t hour, uint8_t minute, uint8_t second)
                               (unsigned)minute,
                               (unsigned)second);
     }
+#endif
 
     example_lvgl_unlock();
 }
 
 void lcd_service_set_flex_values(const float *values, size_t count)
 {
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
     if (lvgl_mux == NULL || values == NULL || count < 5) {
         return;
     }
@@ -376,10 +404,15 @@ void lcd_service_set_flex_values(const float *values, size_t count)
     log_app_set_flex_values(values, count);
 
     example_lvgl_unlock();
+#else
+    (void)values;
+    (void)count;
+#endif
 }
 
 void lcd_service_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
 {
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
     if (lvgl_mux == NULL) {
         return;
     }
@@ -391,6 +424,10 @@ void lcd_service_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
     log_app_set_flex_uart_stats(req_sent, rx_frames);
 
     example_lvgl_unlock();
+#else
+    (void)req_sent;
+    (void)rx_frames;
+#endif
 }
 
 void lcd_service_set_imu_values(float ax,
@@ -402,6 +439,7 @@ void lcd_service_set_imu_values(float ax,
                                 float temperature_c,
                                 bool data_ready)
 {
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
     if (lvgl_mux == NULL) {
         return;
     }
@@ -413,6 +451,16 @@ void lcd_service_set_imu_values(float ax,
     log_app_set_imu_values(ax, ay, az, gx, gy, gz, temperature_c, data_ready);
 
     example_lvgl_unlock();
+#else
+    (void)ax;
+    (void)ay;
+    (void)az;
+    (void)gx;
+    (void)gy;
+    (void)gz;
+    (void)temperature_c;
+    (void)data_ready;
+#endif
 }
 
 void lcd_service_set_ai_inference(int sample_id,
@@ -420,6 +468,7 @@ void lcd_service_set_ai_inference(int sample_id,
                                   int actual_label,
                                   int64_t infer_us)
 {
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     if (lvgl_mux == NULL) {
         return;
     }
@@ -431,6 +480,12 @@ void lcd_service_set_ai_inference(int sample_id,
     ai_app_set_inference_log(sample_id, predicted_label, actual_label, infer_us);
 
     example_lvgl_unlock();
+#else
+    (void)sample_id;
+    (void)predicted_label;
+    (void)actual_label;
+    (void)infer_us;
+#endif
 }
 
 void lcd_service_show_message(const char *message)
@@ -460,6 +515,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
 {
     (void)cfg;
 
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     if (s_chat_ui_queue == NULL) {
         s_chat_ui_queue = xQueueCreate(24, sizeof(ChatUiEvent));
         if (s_chat_ui_queue == NULL) {
@@ -467,6 +523,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             return false;
         }
     }
+#endif
 
     esp_log_level_set("lcd_panel.io.i2c", ESP_LOG_NONE);
     esp_log_level_set("FT5x06", ESP_LOG_NONE);
@@ -644,16 +701,19 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_bg_opa(s_home_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_home_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         s_log_screen = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_log_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_log_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_log_screen, LV_OBJ_FLAG_SCROLLABLE);
+#endif
 
         s_setting_screen = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_setting_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_setting_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_setting_screen, LV_OBJ_FLAG_SCROLLABLE);
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         s_ble_screen = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_ble_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_ble_screen, LV_OPA_COVER, LV_PART_MAIN);
@@ -668,11 +728,12 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_bg_color(s_resource_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_resource_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_resource_screen, LV_OBJ_FLAG_SCROLLABLE);
-
+#elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
         s_ai_screen = lv_obj_create(NULL);
         lv_obj_set_style_bg_color(s_ai_screen, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(s_ai_screen, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_clear_flag(s_ai_screen, LV_OBJ_FLAG_SCROLLABLE);
+#endif
 
         lv_obj_t *title = lv_label_create(s_home_screen);
         lv_label_set_text(title, "MAIN");
@@ -685,11 +746,13 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_obj_set_style_text_color(apps_title, lv_color_white(), LV_PART_MAIN);
         lv_obj_align(apps_title, LV_ALIGN_TOP_LEFT, 12, 44);
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         LogAppConfig log_cfg = {
             .screen_w = EXAMPLE_LCD_H_RES,
             .screen_h = EXAMPLE_LCD_V_RES,
         };
         log_app_create(s_home_screen, s_log_screen, &log_cfg);
+#endif
 
         SettingAppConfig setting_cfg = {
             .screen_w = EXAMPLE_LCD_H_RES,
@@ -697,6 +760,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         };
         setting_app_create(s_home_screen, s_setting_screen, &setting_cfg);
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         BleAppConfig ble_cfg = {
             .screen_w = EXAMPLE_LCD_H_RES,
             .screen_h = EXAMPLE_LCD_V_RES,
@@ -714,7 +778,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
             .screen_h = EXAMPLE_LCD_V_RES,
         };
         resource_app_create(s_home_screen, s_resource_screen, &resource_cfg);
-
+#elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
         AiAppConfig ai_cfg = {
             .screen_w = EXAMPLE_LCD_H_RES,
             .screen_h = EXAMPLE_LCD_V_RES,
@@ -722,6 +786,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         if (!ai_app_create(s_home_screen, s_ai_screen, &ai_cfg)) {
             ESP_LOGE(TAG, "Conversation UI creation failed");
         }
+#endif
 
         s_home_time_label = lv_label_create(s_home_screen);
         style_status_label(s_home_time_label);
@@ -733,6 +798,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         lv_label_set_text(s_home_battery_label, "BAT: --");
         lv_obj_align(s_home_battery_label, LV_ALIGN_TOP_RIGHT, -10, 8);
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
         s_log_time_label = lv_label_create(s_log_screen);
         style_status_label(s_log_time_label);
         lv_label_set_text(s_log_time_label, "--:--:--");
@@ -742,6 +808,7 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         style_status_label(s_log_battery_label);
         lv_label_set_text(s_log_battery_label, "BAT: --");
         lv_obj_align(s_log_battery_label, LV_ALIGN_TOP_RIGHT, -10, 8);
+#endif
 
         s_notice_label = lv_label_create(lv_layer_top());
         style_status_label(s_notice_label);

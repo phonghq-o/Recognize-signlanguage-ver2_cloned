@@ -31,7 +31,11 @@ static constexpr uint32_t DEFAULT_SAMPLE_RATE = 16000;
 static constexpr uint32_t DEFAULT_MAX_RECORDING_MS = 10000;
 static constexpr uint32_t DEFAULT_TIMEOUT_MS = 25000;
 static constexpr size_t STEREO_READ_BYTES = 2048;
-static constexpr size_t RESPONSE_BYTES = 3072;
+// A successful speech response carries both transcript and display text.
+// Each may contain up to 600 UTF-8 characters, so a 3 KiB transport buffer
+// can overflow on perfectly valid non-ASCII output before the UI's own text
+// cap applies. This context is allocated from PSRAM during upload.
+static constexpr size_t RESPONSE_BYTES = 8192;
 static constexpr size_t MIN_PCM_BYTES = 8000;
 
 enum class SpeechCommand : uint8_t {
@@ -313,6 +317,12 @@ static bool upload_audio(const uint8_t *pcm, size_t pcm_bytes)
     config.user_data = context;
     config.crt_bundle_attach = esp_crt_bundle_attach;
     config.keep_alive_enable = true;
+    ESP_LOGI(TAG,
+             "HTTPS heap before init: internal_free=%u internal_largest=%u psram_free=%u psram_largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client == nullptr) {
         heap_caps_free(context);

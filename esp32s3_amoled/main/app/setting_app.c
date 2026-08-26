@@ -3,7 +3,9 @@
 #include <assert.h>
 
 #include "drivers_pcf85063.h"
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 #include "services_wifi.h"
+#endif
 
 static lv_obj_t *s_home_screen = NULL;
 static lv_obj_t *s_setting_screen = NULL;
@@ -35,9 +37,11 @@ static void setting_open_timer_cb(lv_timer_t *t);
 static void setting_icon_anim_set_zoom(void *obj, int32_t value);
 static void setting_open_event_cb(lv_event_t *e);
 static void setting_apply_event_cb(lv_event_t *e);
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 static void wifi_reconnect_event_cb(lv_event_t *e);
 static void wifi_setup_event_cb(lv_event_t *e);
 static void wifi_forget_event_cb(lv_event_t *e);
+#endif
 static void setting_time_timer_cb(lv_timer_t *t);
 static void setting_block_timer_cb(lv_timer_t *t);
 static void close_anim_set_x(void *obj, int32_t value);
@@ -49,6 +53,7 @@ static void close_anim_timeout_cb(lv_timer_t *t);
 static void start_close_to_home_animation(void);
 static void setting_sync_rollers_from_rtc(void);
 
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 static void wifi_reconnect_event_cb(lv_event_t *e)
 {
     (void)e;
@@ -65,7 +70,6 @@ static void wifi_reconnect_event_cb(lv_event_t *e)
 static void wifi_setup_event_cb(lv_event_t *e)
 {
     (void)e;
-    wifi_service_set_enabled(true);
     wifi_service_start_provisioning();
     if (s_status_label != NULL) {
         lv_label_set_text(s_status_label, "Join the AURA-SETUP network");
@@ -75,12 +79,12 @@ static void wifi_setup_event_cb(lv_event_t *e)
 static void wifi_forget_event_cb(lv_event_t *e)
 {
     (void)e;
-    wifi_service_set_enabled(true);
     wifi_service_forget_network();
     if (s_status_label != NULL) {
         lv_label_set_text(s_status_label, "Network forgotten; setup started");
     }
 }
+#endif
 
 static const char *hour_options(void)
 {
@@ -469,6 +473,7 @@ bool setting_app_create(lv_obj_t *home_screen, lv_obj_t *setting_screen, const S
         s_time_timer = lv_timer_create(setting_time_timer_cb, 1000, NULL);
     }
 
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
     lv_obj_t *wifi_row = lv_obj_create(s_setting_screen);
     lv_obj_set_pos(wifi_row, 12, 130);
     lv_obj_set_size(wifi_row, s_screen_w - 24, 44);
@@ -498,6 +503,13 @@ bool setting_app_create(lv_obj_t *home_screen, lv_obj_t *setting_screen, const S
         lv_obj_set_style_text_font(label, &lv_font_montserrat_12, LV_PART_MAIN);
         lv_obj_center(label);
     }
+#else
+    lv_obj_t *profile_label = lv_label_create(s_setting_screen);
+    lv_label_set_text(profile_label, "Offline Gesture + BLE");
+    lv_obj_set_style_text_color(profile_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(profile_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(profile_label, LV_ALIGN_TOP_MID, 0, 142);
+#endif
 
     int16_t row_shift = (int16_t)(s_screen_h / 5);
     int16_t row_label_y = (int16_t)(s_screen_h - 170 - row_shift);

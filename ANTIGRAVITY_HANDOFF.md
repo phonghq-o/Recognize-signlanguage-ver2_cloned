@@ -1253,6 +1253,7 @@ Never use a broad add to make status clean. Current untracked artifacts belong t
 
 Reconcile these against source:
 
+- **CLOUD_BACKEND_ARCHITECTURE.md**
 - **esp32s3_amoled/README.md**
 - **esp32s3_amoled/docs/GESTURE_CHAT_IMPLEMENTATION.md**
 - **esp32s3_amoled/docs/TEXT_TO_ANIMATION_POC.md**

@@ -11,6 +11,7 @@
 #include "services_lcd.h"
 #include "services_radio_mode.h"
 #include "services_speech.h"
+#include "services_sd_animation_assets.h"
 #include "services_utterance.h"
 #include "services_wifi.h"
 
@@ -31,11 +32,15 @@ static void print_help()
     printf("\nAURA serial chat test commands:\n"
            "  send <words>       Submit synthetic gesture words\n"
            "  animate <words>    Play supported signs without the backend\n"
+           "  sd mount           Mount the FAT32 microSD card and report timing\n"
+           "  sd seed            Create /sdcard/demo.ani for the timing test\n"
+           "  sd animate <name>  Load /sdcard/<name>.ani and play it\n"
            "  backend <url>      Set runtime /v1/chat/turn endpoint\n"
            "  speech-backend <url> Set runtime /v1/speech/interpret endpoint\n"
            "  listen start       Start microphone recording\n"
            "  listen stop        Stop, upload, and interpret recording\n"
-           "  wifi setup         Start the captive portal\n"
+           "  wifi setup         Start the secure captive portal\n"
+           "  wifi setup open    Start open setup (development recovery only)\n"
            "  wifi reconnect     Reconnect saved Wi-Fi\n"
            "  status             Show Wi-Fi, chat, and backend state\n"
            "  auth               Show development device credentials\n"
@@ -141,6 +146,24 @@ static void handle_command(char *line)
         printf("\nAnimation %s: %s\n",
                lcd_service_post_chat_event(&event) ? "queued" : "queue failed",
                argument);
+    } else if (command_starts_with(line, "sd animate", &argument)) {
+        ChatUiEvent event = {};
+        event.type = CHAT_UI_EVENT_PLAY_SD_ANIMATION;
+        event.state = CHAT_UI_ANIMATING;
+        strlcpy(event.text, argument, sizeof(event.text));
+        printf("\nSD animation %s: %s\n",
+               lcd_service_post_chat_event(&event) ? "queued" : "queue failed",
+               argument);
+    } else if (command_is(line, "sd mount")) {
+        uint32_t mount_ms = 0;
+        printf("\nSD mount %s (%u ms).\n",
+               sd_animation_assets_mount(true, &mount_ms) ? "ready" : "failed",
+               (unsigned)mount_ms);
+    } else if (command_is(line, "sd seed")) {
+        uint32_t write_ms = 0;
+        printf("\nSD demo asset %s (%u ms).\n",
+               sd_animation_assets_seed_demo(&write_ms) ? "written" : "write failed",
+               (unsigned)write_ms);
     } else if (command_starts_with(line, "backend", &argument)) {
         if (chat_service_set_backend_url(argument)) {
             printf("\nBackend set for this boot: %s\n", argument);
@@ -160,8 +183,15 @@ static void handle_command(char *line)
     } else if (command_is(line, "listen stop")) {
         printf("\nMicrophone %s.\n",
                speech_service_finish_recording() ? "recording stopped; upload queued" : "was not recording");
+    } else if (command_is(line, "wifi setup open")) {
+        if (wifi_service_start_open_provisioning()) {
+            WifiServiceStatus status = {};
+            wifi_service_get_status(&status);
+            printf("\nJoin open network %s and open http://192.168.4.1\n", status.setup_ssid);
+        } else {
+            printf("\nERROR: Could not start open Wi-Fi setup.\n");
+        }
     } else if (command_is(line, "wifi setup")) {
-        wifi_service_set_enabled(true);
         if (wifi_service_start_provisioning()) {
             WifiServiceStatus status = {};
             wifi_service_get_status(&status);

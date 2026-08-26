@@ -41,6 +41,10 @@ bool wifi_service_get_status(WifiServiceStatus *out_status);
 bool wifi_service_reconnect(void);
 bool wifi_service_forget_network(void);
 bool wifi_service_start_provisioning(void);
+// Development recovery path for phones that cannot complete the WPA2 SoftAP
+// handshake. Do not expose this in the production UI: its setup traffic is
+// not protected by Wi-Fi encryption.
+bool wifi_service_start_open_provisioning(void);
 const char *wifi_service_device_id(void);
 const char *wifi_service_device_secret(void);
 bool wifi_service_time_is_synced(void);

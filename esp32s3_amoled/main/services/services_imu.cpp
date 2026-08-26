@@ -12,8 +12,10 @@
 #include "services_imu.h"
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
 #include "services_ble_gatt.h"
 #include "services_ble_hid_mouse.h"
+#endif
 // Biến lưu giá trị IMU mới nhất
 static float latest_ax = 0.0f, latest_ay = 0.0f, latest_az = 0.0f;
 static float latest_gx = 0.0f, latest_gy = 0.0f, latest_gz = 0.0f;
@@ -278,17 +280,20 @@ static void imu_task(void *arg) {
                 int64_t current_time_us = xTaskGetTickCount();
                 float dt = (float)(current_time_us - last_time_us) / 1000.0f;
                 last_time_us = current_time_us;
-                // Cập nhật dịch vụ LCD và BLE
+                // Update the local UI in both profiles and BLE only in the
+                // dedicated gesture/BLE product image.
                 YawPitchRoll ypr = compute_yaw_pitch_roll(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, dt);
                 // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
                 //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
-               // if (ble_gatt_service_get_enabled()) {
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
                 ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
-               // }
                 if (ble_hid_mouse_is_enabled()) {
                     ble_hid_mouse_update_from_gyro(f_gx, f_gy, f_gz);
                 }
+#else
+                (void)ypr;
+#endif
             }
         } else {
             ESP_LOGE(TAG, "Failed to read IMU data");

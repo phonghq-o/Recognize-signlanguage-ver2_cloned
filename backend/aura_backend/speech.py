@@ -6,7 +6,13 @@ from .models import SpeechInterpretResponse
 from .providers.base import ChatProvider
 
 
-SUPPORTED_ANIMATION_TOKENS = ("HELLO", "YES", "NO", "HELP", "THANKS")
+# This must match the firmware's ASL-alpha animation pack. These are visual
+# references pending fluent-signer validation, not a claim of full ASL
+# translation.
+SUPPORTED_ANIMATION_TOKENS = (
+    "HELLO", "YES", "NO", "HELP", "THANKS", "PLEASE", "SORRY", "STOP",
+    "MORE", "ME", "YOU", "WANT", "NEED", "EAT",
+)
 
 
 def pcm_s16le_diagnostics(audio_pcm: bytes, sample_rate: int) -> dict[str, float | int]:

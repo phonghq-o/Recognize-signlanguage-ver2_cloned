@@ -9,8 +9,10 @@
 #include "nvs.h"
 #include "hal.h"
 #include "services_lcd.h"
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
 #include "services_ble_gatt.h"
 #include "services_ble_hid_mouse.h"
+#endif
 
 static const char *TAG = "FLEX_SENSOR";
 
@@ -40,9 +42,11 @@ static uint16_t s_range_min[FLEX_SENSOR_COUNT] = {};
 static uint16_t s_range_max[FLEX_SENSOR_COUNT] = {};
 static bool s_has_range = false;
 static bool s_nvs_range_checked = false;
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
 static uint8_t s_mouse_buttons = 0;
 static bool s_left_pressed = false;
 static bool s_right_pressed = false;
+#endif
 
 static constexpr float FLEX_CLICK_THRESHOLD_MIN = 0.0f;
 static constexpr float FLEX_CLICK_THRESHOLD_MAX = 100.0f;
@@ -389,6 +393,7 @@ bool flexsensor_save_click_thresholds(void) {
     return flexsensor_save_click_thresholds_to_nvs();
 }
 
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
 static void update_mouse_buttons_from_flex(const float *values) {
     flexsensor_try_load_click_thresholds_from_nvs();
 
@@ -440,6 +445,7 @@ static void update_mouse_buttons_from_flex(const float *values) {
         ble_hid_mouse_set_buttons(s_mouse_buttons);
     }
 }
+#endif
 
 static uint32_t s_request_sent_count = 0;
 static uint32_t s_valid_frame_count = 0;
@@ -666,8 +672,10 @@ static void uart_rx_task(void *arg) {
                     memcpy(s_values, filtered_values, sizeof(filtered_values));
                     if (get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT)) {
                         lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
+#if CONFIG_AURA_PROFILE_GESTURE_BLE
                         ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
                         update_mouse_buttons_from_flex(scaled_values);
+#endif
                     }
                     s_valid_frame_count++;
                     s_response_received = true;

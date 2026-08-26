@@ -3,8 +3,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "services_ai.h"
-#include "services_ble_gatt.h"
-#include "services_ble_hid_mouse.h"
 #include "services_wifi.h"
 
 namespace {
@@ -26,8 +24,6 @@ bool radio_mode_enter_chat(void)
         return false;
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    ble_gatt_service_set_enabled(false);
-    ble_hid_mouse_set_enabled(false);
     ai_service_set_chat_mode(true);
     const bool ok = wifi_service_set_enabled(true);
     if (ok) {

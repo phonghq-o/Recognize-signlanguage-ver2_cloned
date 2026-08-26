@@ -1,0 +1,7 @@
+# AURA assistive product profile: AI Chat + bidirectional conversation
+# CONFIG_AURA_PROFILE_GESTURE_BLE is not set
+CONFIG_AURA_PROFILE_ASSISTIVE_CORE=y
+# CONFIG_AURA_SERIAL_CHAT_TEST is not set
+CONFIG_AURA_BACKEND_URL="https://recognize-signlanguage-ver2-cloned.onrender.com/v1/chat/turn"
+CONFIG_AURA_SPEECH_URL="https://recognize-signlanguage-ver2-cloned.onrender.com/v1/speech/interpret"
+# CONFIG_BT_ENABLED is not set

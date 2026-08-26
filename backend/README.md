@@ -4,6 +4,10 @@ This service exposes the device protocol at `POST /v1/chat/turn` and streams
 newline-delimited JSON. Provider choice is an environment setting; it never
 appears in firmware.
 
+For the complete Cloud Run pilot, production architecture, Firestore migration,
+security, cost, CI/CD, and device-configuration guide, read
+[CLOUD_BACKEND_ARCHITECTURE.md](../CLOUD_BACKEND_ARCHITECTURE.md).
+
 ## Local run
 
 ```powershell
@@ -44,12 +48,16 @@ gcloud run deploy aura-gesture-backend \
   --region asia-southeast1 \
   --allow-unauthenticated \
   --min-instances 1 \
-  --concurrency 80 \
+  --max-instances 1 \
+  --concurrency 20 \
   --memory 512Mi \
   --set-env-vars AURA_PROVIDER=gemini \
-  --set-secrets AURA_DEVICE_SECRETS=aura-device-secrets:latest,AURA_GEMINI_API_KEY=aura-gemini-key:latest
+  --set-secrets AURA_DEVICE_SECRETS=aura-device-secrets:1,AURA_GEMINI_API_KEY=aura-gemini-key:1
 ```
 
-The in-process quota, nonce, and idempotency implementations are for a single
-pilot instance. Replace them with a shared transactional store before enabling
-horizontal scaling or setting `--min-instances` above one.
+The in-process quota, nonce, metrics, and idempotency implementations are for a
+single-instance pilot. Minimum instances does not prevent horizontal scaling,
+so the pilot must also cap maximum instances at one. A restart can still reset
+in-memory state. Replace these stores with a shared transactional implementation
+before enabling horizontal scaling or treating quota and replay behavior as
+commercial enforcement.

@@ -41,6 +41,11 @@ static esp_netif_t *s_ap_netif = nullptr;
 static bool s_started = false;
 static bool s_enabled = false;
 static bool s_have_credentials = false;
+static bool s_portal_is_open = false;
+// Set before taking the station offline for setup.  The disconnect event is
+// asynchronous, so without this guard its handler would immediately try to
+// reconnect to the old network and destabilize the setup AP.
+static bool s_provisioning_requested = false;
 static uint8_t s_retry_count = 0;
 static char s_saved_ssid[33] = {};
 static char s_saved_password[65] = {};
@@ -354,13 +359,107 @@ static bool configure_station()
     strlcpy(reinterpret_cast<char *>(station.sta.password), s_saved_password, sizeof(station.sta.password));
     station.sta.threshold.authmode = s_saved_password[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
     station.sta.pmf_cfg.capable = true;
-    return esp_wifi_set_config(WIFI_IF_STA, &station) == ESP_OK;
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &station);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not configure station: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+static bool configure_access_point()
+{
+    wifi_config_t access_point = {};
+    strlcpy(reinterpret_cast<char *>(access_point.ap.ssid),
+            s_status.setup_ssid,
+            sizeof(access_point.ap.ssid));
+    access_point.ap.ssid_len = strlen(s_status.setup_ssid);
+    // Provisioning deliberately runs as AP-only on a fixed channel.  In
+    // APSTA mode a remembered station network can force a channel change
+    // while a phone is joining, which some phones report as "unable to join".
+    // Use a non-overlapping 2.4 GHz channel.  The previous channel 1 setup
+    // AP was immediately beside the remembered channel-3 home network.
+    access_point.ap.channel = 6;
+    access_point.ap.max_connection = 4;
+    if (s_portal_is_open) {
+        access_point.ap.authmode = WIFI_AUTH_OPEN;
+    } else {
+        strlcpy(reinterpret_cast<char *>(access_point.ap.password),
+                s_portal_password,
+                sizeof(access_point.ap.password));
+        access_point.ap.authmode = WIFI_AUTH_WPA2_PSK;
+        // Match Espressif's official SoftAP example rather than relying on
+        // zeroed security defaults. Explicit CCMP + PMF gives current
+        // Android/iOS clients an unambiguous WPA2 capability advertisement.
+        access_point.ap.pairwise_cipher = WIFI_CIPHER_TYPE_CCMP;
+        access_point.ap.pmf_cfg.capable = true;
+        access_point.ap.pmf_cfg.required = true;
+    }
+    access_point.ap.beacon_interval = 100;
+
+    const esp_err_t err = esp_wifi_set_config(WIFI_IF_AP, &access_point);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not configure setup AP: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+static bool begin_station_connection(bool keep_setup_ap)
+{
+    if (!s_enabled || !s_have_credentials) {
+        return false;
+    }
+
+    // Keep the portal alive while the newly submitted network credentials are
+    // being tested.  Once an IP address arrives, the handler switches back to
+    // STA-only mode and stops the portal.
+    const wifi_mode_t mode = keep_setup_ap ? WIFI_MODE_APSTA : WIFI_MODE_STA;
+    const esp_err_t mode_err = esp_wifi_set_mode(mode);
+    if (mode_err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not enter station mode: %s", esp_err_to_name(mode_err));
+        return false;
+    }
+    if (!configure_station()) {
+        return false;
+    }
+
+    s_provisioning_requested = false;
+    s_retry_count = 0;
+    set_state(WIFI_SERVICE_CONNECTING);
+    post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
+    const esp_err_t connect_err = esp_wifi_connect();
+    if (connect_err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not begin Wi-Fi connection: %s", esp_err_to_name(connect_err));
+        return false;
+    }
+    return true;
 }
 
 static void wifi_event_handler(void *, esp_event_base_t base, int32_t event_id, void *event_data)
 {
-    if (base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
+    if (base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
+        ESP_LOGI(TAG,
+                 "Setup AP started: %s (channel 6, %s)",
+                 s_status.setup_ssid,
+                 s_portal_is_open ? "open (development only)" : "WPA2");
+    } else if (base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STOP) {
+        ESP_LOGI(TAG, "Setup AP stopped");
+    } else if (base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STACONNECTED) {
+        const auto *event = static_cast<wifi_event_ap_staconnected_t *>(event_data);
+        ESP_LOGI(TAG, "Phone joined setup AP: " MACSTR ", aid=%d", MAC2STR(event->mac), event->aid);
+    } else if (base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STADISCONNECTED) {
+        const auto *event = static_cast<wifi_event_ap_stadisconnected_t *>(event_data);
+        ESP_LOGI(TAG, "Phone left setup AP: " MACSTR ", aid=%d", MAC2STR(event->mac), event->aid);
+    } else if (base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_events, CONNECTED_BIT);
+        if (s_provisioning_requested) {
+            ESP_LOGI(TAG, "Station disconnected for stable AP-only provisioning");
+            return;
+        }
+        if (!s_enabled) {
+            return;
+        }
         set_state(WIFI_SERVICE_CONNECTING);
         post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
         if (s_enabled && s_have_credentials && s_retry_count < 5) {
@@ -371,13 +470,25 @@ static void wifi_event_handler(void *, esp_event_base_t base, int32_t event_id, 
         }
     } else if (base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
         const auto *event = static_cast<ip_event_got_ip_t *>(event_data);
+        // A station connection can finish just after setup has requested the
+        // radio switch to AP-only mode.  This is an old-network event, not a
+        // successful setup submission, and must not tear down the portal.
+        if (s_provisioning_requested) {
+            ESP_LOGI(TAG, "Ignoring stale station IP while setup AP is active");
+            return;
+        }
+    s_provisioning_requested = false;
+    s_portal_is_open = false;
         s_retry_count = 0;
         xEventGroupSetBits(s_events, CONNECTED_BIT);
         set_state(WIFI_SERVICE_CONNECTED);
         snprintf(s_status.ip, sizeof(s_status.ip), IPSTR, IP2STR(&event->ip_info.ip));
         strlcpy(s_status.ssid, s_saved_ssid, sizeof(s_status.ssid));
         stop_portal();
-        esp_wifi_set_mode(WIFI_MODE_STA);
+        const esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+        if (mode_err != ESP_OK) {
+            ESP_LOGW(TAG, "Could not leave setup AP: %s", esp_err_to_name(mode_err));
+        }
         start_time_sync();
         post_wifi_event(WIFI_SERVICE_CONNECTED, "Wi-Fi OK");
         ESP_LOGI(TAG, "Connected to %s at %s", s_saved_ssid, s_status.ip);
@@ -395,10 +506,9 @@ static void wifi_control_task(void *)
         if (!s_enabled || !s_have_credentials) {
             continue;
         }
-        configure_station();
-        set_state(WIFI_SERVICE_CONNECTING);
-        post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
-        esp_wifi_connect();
+        if (!begin_station_connection(true)) {
+            wifi_service_start_provisioning();
+        }
     }
 }
 
@@ -468,8 +578,9 @@ bool wifi_service_set_enabled(bool enabled)
     if (enabled == s_enabled) {
         return true;
     }
-    s_enabled = enabled;
     if (!enabled) {
+        s_enabled = false;
+        s_provisioning_requested = false;
         stop_portal();
         xEventGroupClearBits(s_events, CONNECTED_BIT);
         esp_wifi_disconnect();
@@ -479,8 +590,22 @@ bool wifi_service_set_enabled(bool enabled)
         return true;
     }
 
-    const wifi_mode_t mode = s_have_credentials ? WIFI_MODE_STA : WIFI_MODE_APSTA;
-    esp_wifi_set_mode(mode);
+    // Do not briefly start the remembered station network when the device
+    // has no usable credentials.  Provisioning configures and starts a clean
+    // AP-only radio instance itself.
+    if (!s_have_credentials) {
+        return wifi_service_start_provisioning();
+    }
+
+    s_enabled = true;
+
+    const wifi_mode_t mode = s_have_credentials ? WIFI_MODE_STA : WIFI_MODE_AP;
+    const esp_err_t mode_err = esp_wifi_set_mode(mode);
+    if (mode_err != ESP_OK) {
+        ESP_LOGE(TAG, "Could not enable Wi-Fi: %s", esp_err_to_name(mode_err));
+        set_state(WIFI_SERVICE_ERROR);
+        return false;
+    }
     if (esp_wifi_start() != ESP_OK) {
         set_state(WIFI_SERVICE_ERROR);
         return false;
@@ -523,12 +648,11 @@ bool wifi_service_reconnect(void)
     if (!s_enabled || !s_have_credentials) {
         return false;
     }
-    esp_wifi_set_mode(WIFI_MODE_STA);
-    configure_station();
-    s_retry_count = 0;
-    set_state(WIFI_SERVICE_CONNECTING);
-    post_wifi_event(WIFI_SERVICE_CONNECTING, "Wi-Fi ...");
-    return esp_wifi_connect() == ESP_OK;
+    if (s_status.state == WIFI_SERVICE_CONNECTING) {
+        return true;
+    }
+    stop_portal();
+    return begin_station_connection(false);
 }
 
 bool wifi_service_forget_network(void)
@@ -542,36 +666,60 @@ bool wifi_service_forget_network(void)
     s_saved_ssid[0] = '\0';
     s_saved_password[0] = '\0';
     s_have_credentials = false;
-    return s_enabled ? wifi_service_start_provisioning() : true;
+    return wifi_service_start_provisioning();
 }
 
-bool wifi_service_start_provisioning(void)
+static bool start_provisioning(bool open_portal)
 {
-    if (!s_enabled) {
+    if (!s_started) {
         return false;
     }
-    wifi_config_t access_point = {};
-    strlcpy(reinterpret_cast<char *>(access_point.ap.ssid),
-            s_status.setup_ssid,
-            sizeof(access_point.ap.ssid));
-    access_point.ap.ssid_len = strlen(s_status.setup_ssid);
-    strlcpy(reinterpret_cast<char *>(access_point.ap.password),
-            s_portal_password,
-            sizeof(access_point.ap.password));
-    access_point.ap.channel = 1;
-    access_point.ap.max_connection = 4;
-    access_point.ap.authmode = s_portal_password[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
-    esp_wifi_set_mode(WIFI_MODE_APSTA);
-    esp_wifi_set_config(WIFI_IF_AP, &access_point);
+    const bool must_start_wifi = !s_enabled;
+    s_enabled = true;
+    s_portal_is_open = open_portal;
+    s_provisioning_requested = true;
+    s_retry_count = 0;
+    xEventGroupClearBits(s_events, CONNECTED_BIT);
     set_state(WIFI_SERVICE_PROVISIONING);
+
+    // Stop using the remembered network before bringing up setup. The AP now
+    // remains on channel 6 until new credentials have been saved.
+    if (!must_start_wifi) {
+        const esp_err_t disconnect_err = esp_wifi_disconnect();
+        if (disconnect_err != ESP_OK && disconnect_err != ESP_ERR_WIFI_NOT_CONNECT) {
+            ESP_LOGW(TAG, "Station disconnect before setup: %s", esp_err_to_name(disconnect_err));
+        }
+    }
+    const esp_err_t mode_err = esp_wifi_set_mode(WIFI_MODE_AP);
+    if (mode_err != ESP_OK || !configure_access_point()) {
+        set_state(WIFI_SERVICE_ERROR);
+        post_wifi_event(WIFI_SERVICE_ERROR, "Wi-Fi setup failed");
+        return false;
+    }
+    if (must_start_wifi && esp_wifi_start() != ESP_OK) {
+        set_state(WIFI_SERVICE_ERROR);
+        post_wifi_event(WIFI_SERVICE_ERROR, "Wi-Fi setup failed");
+        return false;
+    }
+
     char setup[128] = {};
     snprintf(setup,
              sizeof(setup),
              "Setup %s / %s / 192.168.4.1",
              s_status.setup_ssid,
-             s_portal_password);
+             s_portal_is_open ? "open (development only)" : s_portal_password);
     post_wifi_event(WIFI_SERVICE_PROVISIONING, setup);
     return start_portal();
+}
+
+bool wifi_service_start_provisioning(void)
+{
+    return start_provisioning(false);
+}
+
+bool wifi_service_start_open_provisioning(void)
+{
+    return start_provisioning(true);
 }
 
 const char *wifi_service_device_id(void)
