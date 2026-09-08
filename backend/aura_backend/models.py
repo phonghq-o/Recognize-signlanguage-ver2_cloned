@@ -4,6 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .animation_pack import ANIMATION_PACK_ID
+
+
+MAX_ANIMATION_TOKENS = 16
+
 
 class GestureToken(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -55,6 +60,9 @@ class SpeechInterpretResponse(BaseModel):
     request_id: str
     transcript: str = Field(min_length=1, max_length=600)
     display_text: str = Field(min_length=1, max_length=600)
-    animation_tokens: list[str] = Field(default_factory=list, max_length=32)
-    animation_pack: Literal["core-en-v1"] = "core-en-v1"
+    animation_tokens: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_ANIMATION_TOKENS,
+    )
+    animation_pack: Literal["sd-jpeg-en-v1"] = ANIMATION_PACK_ID
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
 from uuid import UUID
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import ValidationError
 
@@ -14,6 +14,7 @@ from .auth import AuthFailure, DeviceAuthenticator, NonceStore
 from .config import Settings
 from .idempotency import InMemoryRequestRegistry
 from .metrics import AggregateMetrics
+from .animation_pack import ANIMATION_PACK_ID
 from .models import ChatTurnRequest, StreamEvent
 from .providers import ProviderFailure
 from .providers.factory import create_provider
@@ -50,6 +51,8 @@ async def health() -> dict[str, str]:
     result = {"status": "ok", "provider": settings.provider}
     if settings.provider == "gemini":
         result["model"] = settings.gemini_model
+        result["live_model"] = settings.gemini_live_model
+        result["speech_mode"] = "streamed_batch"
     elif settings.provider == "openai":
         result["model"] = settings.openai_model
     return result
@@ -169,7 +172,7 @@ async def speech_interpret(request: Request):
         return error_response("INVALID_AUDIO", "Expected pcm-s16le audio", 400)
     if request.headers.get("x-sample-rate", "").strip() != "16000":
         return error_response("INVALID_AUDIO", "Expected 16000 Hz audio", 400)
-    if request.headers.get("x-animation-pack", "core-en-v1").strip() != "core-en-v1":
+    if request.headers.get("x-animation-pack", ANIMATION_PACK_ID).strip() != ANIMATION_PACK_ID:
         return error_response("INVALID_AUDIO", "Unsupported animation pack", 400)
     if len(body) < 3_200 or len(body) > 640_000 or len(body) % 2 != 0:
         return error_response(
@@ -244,3 +247,198 @@ async def speech_interpret(request: Request):
             output_tokens=0,
             failed=failed,
         )
+
+
+@app.websocket("/v1/speech/stream")
+async def speech_stream(websocket: WebSocket) -> None:
+    """Upload PCM while recording, then run reliable batch recognition.
+
+    The transport remains streaming: audio reaches the backend during the
+    recording, so no bulk upload is required after Stop.  Gemini recognition is
+    deliberately started only after the complete PCM stream arrives.  Starting
+    Gemini Live while receiving blocked this server's event loop long enough to
+    close the ESP32 TCP send window after about 4 KiB.
+    """
+    path = "/v1/speech/stream"
+    try:
+        device_id = authenticator.authenticate(
+            websocket.headers.get("authorization"),
+            b"",
+            method="GET",
+            path=path,
+        )
+    except AuthFailure:
+        await websocket.close(code=4401, reason="AUTH_FAILED")
+        return
+
+    request_id = websocket.headers.get("x-request-id", "").strip()
+    try:
+        UUID(request_id)
+    except (TypeError, ValueError):
+        await websocket.close(code=4400, reason="INVALID_AUDIO")
+        return
+    if websocket.headers.get("x-audio-format", "").strip().lower() != "pcm-s16le":
+        await websocket.close(code=4400, reason="INVALID_AUDIO")
+        return
+    if websocket.headers.get("x-sample-rate", "").strip() != "16000":
+        await websocket.close(code=4400, reason="INVALID_AUDIO")
+        return
+    if websocket.headers.get("x-animation-pack", ANIMATION_PACK_ID).strip() != ANIMATION_PACK_ID:
+        await websocket.close(code=4400, reason="INVALID_AUDIO")
+        return
+
+    cache_key = f"speech:{request_id}"
+    request_state, cached = requests.reserve(device_id, cache_key)
+    await websocket.accept()
+    if request_state == "cached":
+        await websocket.send_json({"type": "ready", "request_id": request_id})
+        payload = json.loads(cached[0])
+        await websocket.send_json({"type": "result", **payload})
+        await websocket.close(code=1000)
+        return
+    if request_state == "in_progress":
+        await websocket.send_json(
+            {"type": "error", "code": "PROVIDER_BUSY", "message": "Request is already running"}
+        )
+        await websocket.close(code=4409)
+        return
+
+    audio = bytearray()
+    started_at = time.perf_counter()
+    completed = False
+
+    try:
+        await websocket.send_json({"type": "ready", "request_id": request_id})
+        logger.info(
+            "Speech stream ready device=%s request=%s",
+            device_id,
+            request_id,
+        )
+
+        while True:
+            try:
+                # The firmware caps a recording at ten seconds.  An idle client
+                # must not hold idempotency state or a worker indefinitely.
+                message = await asyncio.wait_for(websocket.receive(), timeout=15.0)
+            except TimeoutError:
+                await websocket.send_json(
+                    {"type": "error", "code": "TIMEOUT", "message": "Speech stream timed out"}
+                )
+                return
+            if message["type"] == "websocket.disconnect":
+                raise WebSocketDisconnect(message.get("code", 1006))
+            binary = message.get("bytes")
+            if binary is not None:
+                if not binary or len(binary) % 2 != 0 or len(audio) + len(binary) > 640_000:
+                    await websocket.send_json(
+                        {"type": "error", "code": "INVALID_AUDIO", "message": "Invalid PCM stream"}
+                    )
+                    return
+                previous_size = len(audio)
+                audio.extend(binary)
+                if previous_size == 0 or previous_size // 32_768 != len(audio) // 32_768:
+                    logger.info(
+                        "Speech stream receiving device=%s request=%s bytes=%d",
+                        device_id,
+                        request_id,
+                        len(audio),
+                    )
+                continue
+
+            text_message = message.get("text")
+            if text_message is None:
+                continue
+            try:
+                control = json.loads(text_message)
+            except json.JSONDecodeError:
+                control = {}
+            control_type = control.get("type") if isinstance(control, dict) else None
+            if control_type == "cancel":
+                return
+            if control_type == "end":
+                break
+            await websocket.send_json(
+                {"type": "error", "code": "INVALID_AUDIO", "message": "Invalid stream control"}
+            )
+            return
+
+        if len(audio) < 3_200:
+            await websocket.send_json(
+                {"type": "error", "code": "INVALID_AUDIO", "message": "Recording was too short"}
+            )
+            return
+
+        try:
+            # Charge a turn only after a complete, valid recording.  A dropped
+            # WebSocket followed by firmware batch fallback therefore counts
+            # once instead of twice.
+            quota.reserve(device_id)
+        except QuotaExceeded:
+            await websocket.send_json(
+                {"type": "error", "code": "QUOTA_EXCEEDED", "message": "Monthly turn limit reached"}
+            )
+            await websocket.close(code=4429)
+            return
+
+        signal = pcm_s16le_diagnostics(audio, 16_000)
+        logger.warning(
+            "Streamed speech metrics device=%s request=%s duration=%.2fs bytes=%d",
+            device_id,
+            request_id,
+            signal["duration_seconds"],
+            len(audio),
+        )
+
+        result = await speech.interpret(
+            request_id=request_id,
+            audio_pcm=bytes(audio),
+            sample_rate=16_000,
+        )
+        mode = "streamed_batch"
+
+        encoded = result.model_dump_json(exclude_none=True).encode("utf-8")
+        requests.complete(device_id, cache_key, [encoded])
+        completed = True
+        await websocket.send_json(
+            {"type": "result", "mode": mode, **result.model_dump(exclude_none=True)}
+        )
+        logger.warning(
+            "Streaming speech complete device=%s request=%s mode=%s elapsed_ms=%d",
+            device_id,
+            request_id,
+            mode,
+            int((time.perf_counter() - started_at) * 1000),
+        )
+        await websocket.close(code=1000)
+    except WebSocketDisconnect:
+        logger.info("Speech stream disconnected device=%s request=%s", device_id, request_id)
+    except ProviderFailure as exc:
+        logger.warning(
+            "Streaming speech provider failure device=%s request=%s code=%s",
+            device_id,
+            request_id,
+            exc.code,
+        )
+        try:
+            await websocket.send_json(
+                {"type": "error", "code": exc.code, "message": "Speech recognition failed"}
+            )
+        except RuntimeError:
+            pass
+    except Exception:
+        logger.exception("Streaming speech failed device=%s request=%s", device_id, request_id)
+        try:
+            await websocket.send_json(
+                {"type": "error", "code": "INTERNAL_ERROR", "message": "Speech stream failed"}
+            )
+        except RuntimeError:
+            pass
+    finally:
+        metrics.record(
+            latency_seconds=time.perf_counter() - started_at,
+            input_tokens=0,
+            output_tokens=0,
+            failed=not completed,
+        )
+        if not completed:
+            requests.abandon(device_id, cache_key)

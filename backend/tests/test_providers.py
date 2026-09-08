@@ -1,16 +1,166 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
+from pathlib import Path
 
 import httpx
+from unittest.mock import AsyncMock
 
 from aura_backend.providers.gemini import GeminiProvider
 from aura_backend.providers.openai import OpenAIProvider
-from aura_backend.speech import pcm_s16le_diagnostics
+from aura_backend.providers.base import SpeechInterpretation
+from aura_backend.animation_pack import (
+    ANIMATION_ALIASES,
+    ANIMATION_PACK_ID,
+    ANIMATION_TOKENS,
+)
+from aura_backend.speech import (
+    SUPPORTED_ANIMATION_TOKENS,
+    SpeechInterpretService,
+    animation_tokens_for_transcript,
+    pcm_s16le_diagnostics,
+)
 
 
 class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def test_transcript_animation_mapping_is_ordered_and_conservative(self) -> None:
+        self.assertEqual(
+            animation_tokens_for_transcript(
+                "Hello, can you please help me? I need more food."
+            ),
+            ["HELLO"],
+        )
+
+    def test_exact_daily_phrases_map_to_their_clip_tokens(self) -> None:
+        self.assertEqual(animation_tokens_for_transcript("Thank you"), ["THANK_YOU"])
+        self.assertEqual(
+            animation_tokens_for_transcript("Hello, can you hear me?"),
+            ["HELLO"],
+        )
+
+    def test_transcript_animation_mapping_skips_unprovisioned_words(self) -> None:
+        self.assertEqual(
+            animation_tokens_for_transcript("Goodbye, bye."),
+            [],
+        )
+
+    def test_transcript_animation_mapping_includes_complete_wlasl_sd_pack(self) -> None:
+        words = (
+            "about after again agree airplane all allow almost alone already "
+            "always amazing angry animal another answer apartment apple "
+            "appointment arrive"
+        ).split()
+        self.assertEqual(
+            [animation_tokens_for_transcript(word)[0] for word in words],
+            [
+                "ABOUT", "AFTER", "AGAIN", "AGREE", "AIRPLANE", "ALL", "ALLOW",
+                "ALMOST", "ALONE", "ALREADY", "ALWAYS", "AMAZING", "ANGRY",
+                "ANIMAL", "ANOTHER", "ANSWER", "APARTMENT", "APPLE",
+                "APPOINTMENT", "ARRIVE",
+            ],
+        )
+
+    def test_transcript_animation_mapping_prefers_longest_daily_phrases(self) -> None:
+        self.assertEqual(
+            animation_tokens_for_transcript(
+                "Hello, how are you? I can't hear him."
+            ),
+            ["HELLO", "HOW_ARE_YOU", "I_CANT_HEAR"],
+        )
+
+    def test_daily_animation_vocabulary_is_in_provider_allowlist(self) -> None:
+        self.assertIn("HOW_ARE_YOU", SUPPORTED_ANIMATION_TOKENS)
+        self.assertIn("I_CANT_HEAR", SUPPORTED_ANIMATION_TOKENS)
+        self.assertEqual(
+            len(SUPPORTED_ANIMATION_TOKENS),
+            len(set(SUPPORTED_ANIMATION_TOKENS)),
+        )
+
+    def test_transcript_animation_mapping_is_capped_at_sixteen(self) -> None:
+        transcript = " ".join(["apple arrive"] * 20)
+        result = animation_tokens_for_transcript(transcript)
+        self.assertEqual(len(result), 16)
+        self.assertEqual(result, ["APPLE", "ARRIVE"] * 8)
+
+    async def test_speech_service_falls_back_to_transcript_tokens(self) -> None:
+        provider = type("Provider", (), {})()
+        provider.interpret_speech = AsyncMock(
+            return_value=SpeechInterpretation(
+                transcript="Hello, can you hear me?",
+                display_text="Hello, can you hear me?",
+                animation_tokens=(),
+            )
+        )
+        service = SpeechInterpretService(provider)
+
+        result = await service.interpret(
+            request_id="test-request",
+            audio_pcm=b"\0\0" * 1600,
+            sample_rate=16000,
+        )
+
+        self.assertEqual(result.animation_tokens[0], "HELLO")
+
+    async def test_speech_service_prefers_exact_transcript_phrase_over_provider_tokens(
+        self,
+    ) -> None:
+        provider = type("Provider", (), {})()
+        provider.interpret_speech = AsyncMock(
+            return_value=SpeechInterpretation(
+                transcript="Thank you",
+                display_text="Thank you",
+                animation_tokens=("YOU",),
+            )
+        )
+        service = SpeechInterpretService(provider)
+
+        result = await service.interpret(
+            request_id="test-request",
+            audio_pcm=b"\0\0" * 1600,
+            sample_rate=16000,
+        )
+
+        self.assertEqual(result.animation_tokens, ["THANK_YOU"])
+        self.assertEqual(result.animation_pack, ANIMATION_PACK_ID)
+
+    def test_backend_pack_contract_has_unique_tokens(self) -> None:
+        self.assertEqual(len(ANIMATION_TOKENS), len(set(ANIMATION_TOKENS)))
+        self.assertIn("HELLO", ANIMATION_TOKENS)
+        self.assertIn("THANK_YOU", ANIMATION_TOKENS)
+        self.assertNotIn("HELP", ANIMATION_TOKENS)
+
+    def test_firmware_alias_registry_matches_backend_pack_contract(self) -> None:
+        repo_root = Path(__file__).resolve().parents[2]
+        player_source = (
+            repo_root
+            / "esp32s3_amoled"
+            / "main"
+            / "app"
+            / "sign_animation_player.c"
+        ).read_text(encoding="utf-8")
+        daily_include = (
+            repo_root
+            / "esp32s3_amoled"
+            / "main"
+            / "app"
+            / "generated_daily_animation_aliases.inc"
+        ).read_text(encoding="utf-8")
+        entries = re.findall(r'\{"([a-z0-9_]+)", "([A-Z0-9]+)"\}', player_source)
+        entries.extend(
+            re.findall(r'\{"([a-z0-9_]+)", "([A-Z0-9]+)"\}', daily_include)
+        )
+        self.assertEqual(
+            tuple((token.upper(), clip) for token, clip in entries),
+            ANIMATION_ALIASES,
+        )
+
+    def test_gemini_transcript_merge_supports_deltas_and_cumulative_text(self) -> None:
+        self.assertEqual(GeminiProvider._merge_transcript("Hello", "Hello there"), "Hello there")
+        self.assertEqual(GeminiProvider._merge_transcript("Hello", "there"), "Hello there")
+        self.assertEqual(GeminiProvider._merge_transcript("Hello there", "there"), "Hello there")
+
     def test_pcm_s16le_diagnostics_distinguishes_silence_and_signal(self) -> None:
         silence = pcm_s16le_diagnostics(b"\x00\x00" * 1_600, 16_000)
         self.assertEqual(silence["peak"], 0)
@@ -196,6 +346,10 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
                 {"thinkingLevel": "minimal"},
             )
             schema = generation_config["responseSchema"]
+            self.assertEqual(
+                schema["properties"]["animation_tokens"]["maxItems"],
+                16,
+            )
             self.assertEqual(
                 schema["properties"]["animation_tokens"]["items"]["enum"],
                 ["HELLO", "HELP"],

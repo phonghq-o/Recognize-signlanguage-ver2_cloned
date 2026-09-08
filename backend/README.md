@@ -27,9 +27,43 @@ It also exposes `POST /v1/speech/interpret` for the two-way Conversation mode.
 The endpoint accepts authenticated mono `pcm-s16le` audio at 16 kHz as an
 `application/octet-stream` body. Required headers are `X-Request-ID`,
 `X-Audio-Format: pcm-s16le`, `X-Sample-Rate: 16000`, and
-`X-Animation-Pack: core-en-v1`. It returns the faithful transcript, a short
+`X-Animation-Pack: sd-jpeg-en-v1`. It returns the faithful transcript, a short
 display version, and only locally supported animation tokens. Audio and
 transcripts are not logged by the application.
+
+### Low-latency streaming speech
+
+The assistive firmware first tries `WSS /v1/speech/stream`. The WebSocket
+upgrade is authenticated with the same `AURA-HMAC` scheme, using `GET`, the
+stream path, and the SHA-256 hash of an empty body. The request ID, PCM format,
+sample rate, and animation pack remain in the existing `X-*` headers.
+
+After the server sends `{"type":"ready"}`, the device sends binary mono
+PCM-S16LE frames while microphone capture is still running. Releasing Stop
+sends `{"type":"end"}`. The backend keeps the bounded stream in memory and
+then calls the regular Gemini speech endpoint once, after the complete audio
+is available. This is intentionally called **streamed-batch**: it removes the
+post-recording upload while avoiding the Gemini Live session setup that can
+pause a low-memory device's WebSocket receive window.
+
+Server messages are:
+
+- `result`: final transcript, display text, local animation tokens, and
+  `mode: "streamed_batch"`.
+- `error`: a stable backend error code.
+
+The backend always retains the bounded audio stream only in memory until that
+request completes. It does not log or persist audio/transcript content. With
+Gemini, `AURA_GEMINI_LIVE_MODEL` defaults to
+`gemini-3.1-flash-live-preview`; `AURA_GEMINI_MODEL` remains the batch and chat
+model. If the WebSocket cannot be established, the firmware retains its PSRAM
+recording and automatically uses `POST /v1/speech/interpret`.
+
+Streaming overlaps device upload and backend processing with the user's speech.
+It does not remove Render free-tier cold starts; keep the service warm or use a
+non-sleeping instance when measuring product latency. The Gemini Live adapter is
+still retained in the provider interface for a future isolated worker, but is
+not enabled on this endpoint until that worker has been validated.
 
 Set `AURA_PROVIDER=gemini` with `AURA_GEMINI_API_KEY`, or
 `AURA_PROVIDER=openai` with `AURA_OPENAI_API_KEY`, to switch the fleet adapter.

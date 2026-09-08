@@ -11,8 +11,10 @@ os.environ["AURA_DEVICE_SECRETS"] = json.dumps(
 )
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from aura_backend.auth import make_authorization
+from aura_backend.animation_pack import ANIMATION_PACK_ID
 from aura_backend.main import app
 
 
@@ -107,14 +109,15 @@ class ApiContractTests(unittest.TestCase):
                 "X-Request-ID": request_id,
                 "X-Audio-Format": "pcm-s16le",
                 "X-Sample-Rate": "16000",
-                "X-Animation-Pack": "core-en-v1",
+                "X-Animation-Pack": ANIMATION_PACK_ID,
             },
         )
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["request_id"], request_id)
         self.assertEqual(payload["transcript"], "Hello. Can I help you?")
-        self.assertEqual(payload["animation_tokens"], ["HELLO", "HELP"])
+        self.assertEqual(payload["animation_tokens"], ["HELLO"])
+        self.assertEqual(payload["animation_pack"], ANIMATION_PACK_ID)
 
     def test_speech_rejects_invalid_audio_contract(self) -> None:
         audio = b"\x00\x00" * 1_600
@@ -139,3 +142,82 @@ class ApiContractTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "INVALID_AUDIO")
+
+    def test_speech_rejects_the_legacy_animation_pack_id(self) -> None:
+        audio = b"\x00\x00" * 1_600
+        request_id = "87654321-4321-4234-8234-cba987654326"
+        authorization = make_authorization(
+            self.device_id,
+            self.secret,
+            audio,
+            timestamp=int(time.time()),
+            nonce="66666666666666666666666666666666",
+            path="/v1/speech/interpret",
+        )
+        response = self.client.post(
+            "/v1/speech/interpret",
+            content=audio,
+            headers={
+                "Authorization": authorization,
+                "Content-Type": "application/octet-stream",
+                "X-Request-ID": request_id,
+                "X-Audio-Format": "pcm-s16le",
+                "X-Sample-Rate": "16000",
+                "X-Animation-Pack": "core-en-v1",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "INVALID_AUDIO")
+
+    def test_signed_speech_websocket_streams_audio_and_returns_result(self) -> None:
+        request_id = "87654321-4321-4234-8234-cba987654323"
+        authorization = make_authorization(
+            self.device_id,
+            self.secret,
+            b"",
+            timestamp=int(time.time()),
+            nonce="55555555555555555555555555555555",
+            method="GET",
+            path="/v1/speech/stream",
+        )
+        with self.client.websocket_connect(
+            "/v1/speech/stream",
+            headers={
+                "Authorization": authorization,
+                "X-Request-ID": request_id,
+                "X-Audio-Format": "pcm-s16le",
+                "X-Sample-Rate": "16000",
+                "X-Animation-Pack": ANIMATION_PACK_ID,
+            },
+        ) as socket:
+            ready = socket.receive_json()
+            self.assertEqual(ready["type"], "ready")
+            audio = b"\x00\x00" * 20_480
+            for offset in range(0, len(audio), 2_048):
+                socket.send_bytes(audio[offset : offset + 2_048])
+            socket.send_json({"type": "end"})
+
+            events = []
+            while True:
+                event = socket.receive_json()
+                events.append(event)
+                if event["type"] == "result":
+                    break
+
+        result = events[-1]
+        self.assertEqual(result["mode"], "streamed_batch")
+        self.assertEqual(result["transcript"], "Hello. Can I help you?")
+        self.assertEqual(result["animation_tokens"], ["HELLO"])
+
+    def test_unsigned_speech_websocket_is_rejected(self) -> None:
+        with self.assertRaises(WebSocketDisconnect) as context:
+            with self.client.websocket_connect(
+                "/v1/speech/stream",
+                headers={
+                    "X-Request-ID": "87654321-4321-4234-8234-cba987654324",
+                    "X-Audio-Format": "pcm-s16le",
+                    "X-Sample-Rate": "16000",
+                },
+            ):
+                pass
+        self.assertEqual(context.exception.code, 4401)
