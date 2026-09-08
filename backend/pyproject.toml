@@ -9,6 +9,7 @@ description = "Provider-neutral streaming backend for the AURA gesture-controlle
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.116,<1",
+    "google-genai>=1.68,<2",
     "httpx>=0.28,<1",
     "pydantic>=2.11,<3",
     "uvicorn[standard]>=0.35,<1",

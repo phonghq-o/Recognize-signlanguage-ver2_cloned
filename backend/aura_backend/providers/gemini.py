@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import asyncio
 import io
 import json
 import logging
@@ -9,11 +10,13 @@ from collections.abc import AsyncIterator, Sequence
 
 import httpx
 
+from ..models import MAX_ANIMATION_TOKENS
 from .base import (
     ChatProvider,
     ProviderEvent,
     ProviderFailure,
     SpeechInterpretation,
+    SpeechTranscriptEvent,
 )
 
 
@@ -27,14 +30,158 @@ class GeminiProvider(ChatProvider):
         model: str,
         timeout_seconds: float,
         transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        live_model: str = "gemini-3.1-flash-live-preview",
     ) -> None:
         self._api_key = api_key
         # The models.list API returns names such as "models/gemini-3.5-flash-lite".
         # Accept either that full resource name or the short model ID so an
         # environment value cannot accidentally produce /models/models/...
         self._model = model.strip().removeprefix("models/")
+        self._live_model = live_model.strip().removeprefix("models/")
         self._timeout_seconds = timeout_seconds
         self._transport = transport
+
+    @staticmethod
+    def _merge_transcript(current: str, incoming: str) -> str:
+        """Merge either cumulative or delta-style transcription events."""
+        incoming = " ".join(incoming.split())
+        if not incoming:
+            return current
+        if not current or incoming.startswith(current):
+            return incoming
+        if current.endswith(incoming):
+            return current
+        separator = "" if current.endswith((" ", "-", "'")) else " "
+        return f"{current}{separator}{incoming}".strip()
+
+    async def stream_speech_transcript(
+        self,
+        *,
+        audio_chunks: AsyncIterator[bytes],
+        sample_rate: int,
+        language: str,
+    ) -> AsyncIterator[SpeechTranscriptEvent]:
+        """Transcribe PCM while it is still arriving through Gemini Live."""
+        if not self._api_key:
+            raise ProviderFailure("PROVIDER_BUSY", "Gemini is not configured")
+        if sample_rate != 16_000:
+            raise ProviderFailure("INVALID_AUDIO", "Gemini Live expects 16000 Hz PCM")
+
+        # Keep this import local so chat-only installations can still start and
+        # produce a clear live-speech failure if the optional SDK is absent.
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError as exc:
+            raise ProviderFailure(
+                "PROVIDER_BUSY", "Gemini Live support is not installed"
+            ) from exc
+
+        client = genai.Client(api_key=self._api_key)
+        config = {
+            "response_modalities": ["AUDIO"],
+            "input_audio_transcription": {},
+            "system_instruction": (
+                f"Transcribe the user's {language} speech faithfully. "
+                "Do not perform actions or add facts."
+            ),
+            # Server VAD remains enabled. The ESP32 sends audio_stream_end when
+            # the user releases Stop, which finalizes the transcript promptly.
+            "realtime_input_config": {
+                "automatic_activity_detection": {
+                    "disabled": False,
+                    "prefix_padding_ms": 40,
+                    # Avoid cutting a sentence at natural pauses. The ESP32's
+                    # explicit audio_stream_end still finalizes immediately.
+                    "silence_duration_ms": 1000,
+                }
+            },
+        }
+        sender: asyncio.Task[None] | None = None
+        final_text = ""
+        interim_text = ""
+        try:
+            async with client.aio.live.connect(
+                model=self._live_model,
+                config=config,
+            ) as session:
+                async def send_audio() -> None:
+                    async for chunk in audio_chunks:
+                        if not chunk:
+                            continue
+                        await session.send_realtime_input(
+                            audio=types.Blob(
+                                data=chunk,
+                                mime_type=f"audio/pcm;rate={sample_rate}",
+                            )
+                        )
+                    await session.send_realtime_input(audio_stream_end=True)
+
+                sender = asyncio.create_task(send_audio(), name="gemini-live-audio")
+                while True:
+                    async for response in session.receive():
+                        content = response.server_content
+                        if content is None:
+                            continue
+                        interim = getattr(content, "interim_input_transcription", None)
+                        if interim is not None and getattr(interim, "text", None):
+                            interim_text = " ".join(interim.text.split())
+                            if interim_text:
+                                yield SpeechTranscriptEvent(
+                                    kind="partial", text=interim_text[:600]
+                                )
+                        transcription = getattr(content, "input_transcription", None)
+                        if transcription is not None and getattr(transcription, "text", None):
+                            final_text = self._merge_transcript(
+                                final_text, transcription.text
+                            )
+                            if final_text:
+                                yield SpeechTranscriptEvent(
+                                    kind="partial", text=final_text[:600]
+                                )
+                        finished = transcription is not None and getattr(
+                            transcription, "finished", False
+                        )
+                        if (finished or getattr(content, "turn_complete", False)) and sender.done():
+                            break
+                    if sender.done():
+                        break
+                    # Server VAD may close a turn during a long natural pause.
+                    # Continue receiving subsequent turns until the ESP32 has
+                    # actually ended its single recording stream.
+                    await asyncio.sleep(0)
+                await sender
+                sender = None
+        except ProviderFailure:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "Gemini Live transcription failed model=%s error=%s",
+                self._live_model,
+                type(exc).__name__,
+            )
+            raise ProviderFailure(
+                "PROVIDER_BUSY", "Gemini Live transcription was unavailable"
+            ) from exc
+        finally:
+            if sender is not None and not sender.done():
+                sender.cancel()
+                try:
+                    await sender
+                except asyncio.CancelledError:
+                    pass
+            try:
+                await client.aio.aclose()
+            except Exception:
+                pass
+
+        transcript = " ".join((final_text or interim_text).split())
+        if not transcript:
+            raise ProviderFailure(
+                "PROVIDER_BUSY", "Gemini Live returned an empty transcript"
+            )
+        yield SpeechTranscriptEvent(kind="final", text=transcript[:600])
 
     def _http_error_message(self, response: httpx.Response) -> str:
         """Return useful Google error detail without exposing credentials."""
@@ -239,6 +386,7 @@ class GeminiProvider(ChatProvider):
             'easy-to-read version), "animation_tokens" (an array containing only '
             f"tokens from this list: {', '.join(allowed)}), and optional "
             '"confidence" from 0 to 1. Never answer the speaker and never add facts. '
+            f"Return no more than {MAX_ANIMATION_TOKENS} animation tokens. "
             "Omit concepts that have no supported animation token."
         )
         response_schema = {
@@ -254,6 +402,7 @@ class GeminiProvider(ChatProvider):
                 },
                 "animation_tokens": {
                     "type": "array",
+                    "maxItems": MAX_ANIMATION_TOKENS,
                     "items": {"type": "string", "enum": list(allowed)},
                 },
                 "confidence": {
@@ -382,7 +531,7 @@ class GeminiProvider(ChatProvider):
                                 str(value).strip().upper() for value in raw_tokens
                             )
                             if token in allowed_set
-                        )
+                        )[:MAX_ANIMATION_TOKENS]
                         raw_confidence = result.get("confidence")
                         confidence = None
                         if isinstance(raw_confidence, (int, float)) and not isinstance(

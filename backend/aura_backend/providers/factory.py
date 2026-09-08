@@ -15,6 +15,7 @@ def create_provider(settings: Settings) -> ChatProvider:
             settings.gemini_api_key,
             settings.gemini_model,
             settings.provider_timeout_seconds,
+            live_model=settings.gemini_live_model,
         )
     if settings.provider == "openai":
         return OpenAIProvider(

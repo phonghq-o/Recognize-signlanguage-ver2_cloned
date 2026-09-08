@@ -3,7 +3,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Sequence
 
-from .base import ChatProvider, ProviderEvent, SpeechInterpretation
+from .base import (
+    ChatProvider,
+    ProviderEvent,
+    SpeechInterpretation,
+    SpeechTranscriptEvent,
+)
 
 
 class FakeProvider(ChatProvider):
@@ -57,4 +62,25 @@ class FakeProvider(ChatProvider):
             display_text="Hello. Can I help you?",
             animation_tokens=tokens,
             confidence=1.0,
+        )
+
+    async def stream_speech_transcript(
+        self,
+        *,
+        audio_chunks: AsyncIterator[bytes],
+        sample_rate: int,
+        language: str,
+    ) -> AsyncIterator[SpeechTranscriptEvent]:
+        del sample_rate, language
+        received = 0
+        partial_sent = False
+        async for chunk in audio_chunks:
+            received += len(chunk)
+            if received and not partial_sent:
+                partial_sent = True
+                yield SpeechTranscriptEvent(kind="partial", text="Hello")
+        if received == 0:
+            raise ValueError("audio stream cannot be empty")
+        yield SpeechTranscriptEvent(
+            kind="final", text="Hello. Can I help you?"
         )

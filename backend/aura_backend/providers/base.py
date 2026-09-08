@@ -28,6 +28,12 @@ class SpeechInterpretation:
     confidence: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SpeechTranscriptEvent:
+    kind: Literal["partial", "final"]
+    text: str
+
+
 class ChatProvider(ABC):
     @abstractmethod
     async def stream_chat(
@@ -52,3 +58,17 @@ class ChatProvider(ABC):
         raise ProviderFailure(
             "PROVIDER_BUSY", "The configured provider does not support speech input"
         )
+
+    async def stream_speech_transcript(
+        self,
+        *,
+        audio_chunks: AsyncIterator[bytes],
+        sample_rate: int,
+        language: str,
+    ) -> AsyncIterator[SpeechTranscriptEvent]:
+        del audio_chunks, sample_rate, language
+        raise ProviderFailure(
+            "PROVIDER_BUSY", "The configured provider does not support live speech"
+        )
+        if False:  # pragma: no cover - keeps this method an async generator
+            yield SpeechTranscriptEvent(kind="final", text="")
