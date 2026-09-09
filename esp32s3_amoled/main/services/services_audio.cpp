@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "drivers_es8311.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
@@ -62,6 +63,8 @@ static const AudioPcmAsset s_pcm_assets[] = {
 };
 
 static constexpr size_t PCM_ASSET_COUNT = sizeof(s_pcm_assets) / sizeof(s_pcm_assets[0]);
+static constexpr uint32_t PCM_ASSET_SAMPLE_RATE = 24000;
+static constexpr uint32_t CODEC_SAMPLE_RATE = 16000;
 static AudioServiceConfig s_cfg = {};
 static portMUX_TYPE s_audio_mux = portMUX_INITIALIZER_UNLOCKED;
 static AudioSequence s_requested_sequence = {};
@@ -81,29 +84,78 @@ static bool take_pending_sequence(AudioSequence *out)
     return pending;
 }
 
+static int16_t *convert_asset_to_codec_pcm(const AudioPcmAsset &asset,
+                                           size_t *out_bytes)
+{
+    *out_bytes = 0;
+    const size_t source_bytes = static_cast<size_t>(asset.end - asset.start);
+    if (source_bytes < 4 || source_bytes % sizeof(int16_t) != 0) {
+        return nullptr;
+    }
+    const size_t source_samples = source_bytes / sizeof(int16_t);
+    const size_t output_frames = source_samples * CODEC_SAMPLE_RATE /
+                                 PCM_ASSET_SAMPLE_RATE;
+    if (output_frames == 0 || output_frames > SIZE_MAX / (2U * sizeof(int16_t))) {
+        return nullptr;
+    }
+    const size_t output_bytes = output_frames * 2U * sizeof(int16_t);
+    auto *output = static_cast<int16_t *>(
+        heap_caps_malloc(output_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (output == nullptr) {
+        ESP_LOGE(TAG, "No PSRAM for converted PCM (%u bytes)", (unsigned)output_bytes);
+        return nullptr;
+    }
+
+    const auto *source = reinterpret_cast<const int16_t *>(asset.start);
+    for (size_t frame = 0; frame < output_frames; ++frame) {
+        // 24 kHz -> 16 kHz uses source position frame * 3/2. Odd
+        // destination frames are halfway between adjacent source samples.
+        const size_t position_twice = frame * 3U;
+        const size_t source_index = position_twice / 2U;
+        int32_t sample = source[source_index];
+        if ((position_twice & 1U) != 0 && source_index + 1U < source_samples) {
+            sample = (sample + source[source_index + 1U]) / 2;
+        }
+        output[frame * 2U] = static_cast<int16_t>(sample);
+        output[frame * 2U + 1U] = static_cast<int16_t>(sample);
+    }
+    *out_bytes = output_bytes;
+    return output;
+}
+
 static bool play_asset_once(uint8_t index)
 {
     if (index == 0 || index >= PCM_ASSET_COUNT) {
         return false;
     }
     const AudioPcmAsset &asset = s_pcm_assets[index];
-    const size_t total = static_cast<size_t>(asset.end - asset.start);
+    size_t total = 0;
+    int16_t *codec_pcm = convert_asset_to_codec_pcm(asset, &total);
     size_t preloaded = 0;
-    if (total == 0 ||
-        !audio_codec_driver_preload_pcm(asset.start, total, &preloaded)) {
+    if (codec_pcm == nullptr ||
+        !audio_codec_driver_preload_pcm(reinterpret_cast<const uint8_t *>(codec_pcm),
+                                        total,
+                                        &preloaded)) {
         ESP_LOGW(TAG, "Could not preload %s.pcm", asset.name);
+        heap_caps_free(codec_pcm);
         return false;
     }
     const size_t bounded_preload = preloaded < total ? preloaded : total;
     const size_t remaining = total - bounded_preload;
     if (remaining > 0 &&
-        !audio_codec_driver_play_pcm(asset.start + bounded_preload,
+        !audio_codec_driver_play_pcm(reinterpret_cast<const uint8_t *>(codec_pcm) + bounded_preload,
                                      remaining,
                                      portMAX_DELAY)) {
         ESP_LOGW(TAG, "Could not play %s.pcm", asset.name);
+        heap_caps_free(codec_pcm);
         return false;
     }
-    ESP_LOGI(TAG, "Played %s.pcm (%u bytes)", asset.name, (unsigned)total);
+    ESP_LOGI(TAG,
+             "Played %s.pcm (%u source bytes -> %u codec bytes)",
+             asset.name,
+             (unsigned)(asset.end - asset.start),
+             (unsigned)total);
+    heap_caps_free(codec_pcm);
     vTaskDelay(pdMS_TO_TICKS(40));
     return true;
 }

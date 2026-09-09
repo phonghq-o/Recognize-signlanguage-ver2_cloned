@@ -10,9 +10,10 @@ The home-screen **Conversation** application now has two runtime modes:
   to the authenticated speech endpoint, displays the faithful transcript, and
   plays any returned tokens supported by the local animation pack.
 
-The current animation pack is `core-en-v1` and contains `HELLO`, `YES`, `NO`,
-`HELP`, and `THANKS`. Unsupported concepts remain readable as text and are never
-silently replaced by a different animation.
+The current animation pack is `sd-jpeg-en-v1`. It contains the verified
+How2Sign daily-expression clips plus the selected WLASL A-word clips. The
+backend only advertises tokens in that pack; unsupported concepts remain
+readable as text and are never silently replaced by a different animation.
 
 ## Device flow
 
@@ -40,13 +41,13 @@ status
 ```
 
 With `AURA_PROVIDER=fake`, every valid recording deterministically returns
-`Hello. Can I help you?` with the `HELLO HELP` animation sequence. This validates
+`Hello. Can I help you?` with the installed `HELLO` animation sequence. This validates
 the microphone, upload, authentication, parsing, UI, and animation path without
 using an external provider.
 
 With `AURA_PROVIDER=gemini`, the backend wraps the PCM as an in-memory WAV and
 sends it as Gemini audio input. The provider is instructed to transcribe rather
-than answer the speaker and may emit only tokens advertised by `core-en-v1`.
+than answer the speaker and may emit only tokens advertised by `sd-jpeg-en-v1`.
 
 ## Current limitations
 

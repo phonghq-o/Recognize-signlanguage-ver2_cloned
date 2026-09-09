@@ -50,9 +50,10 @@ elseif(AURA_FIRMWARE_PROFILE STREQUAL "assistive_core")
         "services/services_radio_mode.cpp"
         "services/services_ota.cpp"
         "services/services_sd_animation_assets.c"
-        "services/services_debug_console.cpp"
-        "app/ai_app.c"
-        "app/sign_animation_player.c")
+         "services/services_debug_console.cpp"
+         "app/ai_app.c"
+         "app/sign_animation_player.c"
+         "app/sign_animation_pipeline.c")
     message(STATUS "AURA profile: assistive_core (AI Chat + two-way conversation)")
 endif()
 
@@ -73,9 +74,10 @@ else()
         SRCS ${AURA_COMMON_SOURCES}
         INCLUDE_DIRS "." "hal" "drivers" "services" "app"
         REQUIRES XPowersLib SensorLib nvs_flash esp-tflite-micro esp-nn
-        PRIV_REQUIRES app_update esp_psram spiffs esp_wifi esp_event esp_netif
-                      fatfs sdmmc esp_http_client esp_http_server esp_https_ota
-                      esp-tls mbedtls json lwip
+         PRIV_REQUIRES app_update esp_psram spiffs esp_wifi esp_event esp_netif
+                       fatfs sdmmc esp_http_client esp_http_server esp_https_ota
+                       esp-tls espressif__esp_new_jpeg
+                       mbedtls json lwip driver vfs
         EMBED_FILES "services/audio/0_Free.pcm" "services/audio/1_Hold.pcm"
                     "services/audio/2_Happy.pcm" "services/audio/3_Hello.pcm"
                     "services/audio/4_I.pcm" "services/audio/5_Meet.pcm"

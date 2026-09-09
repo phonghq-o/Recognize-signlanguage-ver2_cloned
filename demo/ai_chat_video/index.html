@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AURA AI Chat demo renderer</title>
+  <style>
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #050609;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="film" width="1920" height="1080" aria-label="AURA AI Chat product demo"></canvas>
+  <script>
+    (() => {
+      "use strict";
+
+      const WIDTH = 1920;
+      const HEIGHT = 1080;
+      const FPS = 60;
+      const DURATION_MS = 7800;
+      const fontFace = new FontFace(
+        "Montserrat",
+        "url('./assets/Montserrat-Variable.ttf') format('truetype')",
+        { weight: "100 900", style: "normal" }
+      );
+
+      const film = document.getElementById("film");
+      const ctx = film.getContext("2d", { alpha: false });
+      const screen = document.createElement("canvas");
+      screen.width = 736;
+      screen.height = 896;
+      const sctx = screen.getContext("2d", { alpha: false });
+
+      const C = {
+        screen: "#0d1117",
+        surface: "#161b22",
+        raised: "#21262d",
+        track: "#30363d",
+        user: "#1f6feb",
+        accent: "#58a6ff",
+        text: "#f0f6fc",
+        muted: "#8b949e",
+        success: "#3fb950"
+      };
+
+      function clamp(value, min = 0, max = 1) {
+        return Math.min(max, Math.max(min, value));
+      }
+
+      function range(time, start, end) {
+        return clamp((time - start) / (end - start));
+      }
+
+      // Close visual match for cubic-bezier(.22, 1, .36, 1).
+      function appleEase(t) {
+        t = clamp(t);
+        return 1 - Math.pow(1 - t, 5);
+      }
+
+      function smoothstep(t) {
+        t = clamp(t);
+        return t * t * (3 - 2 * t);
+      }
+
+      function roundedRect(target, x, y, w, h, radius) {
+        const r = Math.min(radius, w / 2, h / 2);
+        target.beginPath();
+        target.moveTo(x + r, y);
+        target.arcTo(x + w, y, x + w, y + h, r);
+        target.arcTo(x + w, y + h, x, y + h, r);
+        target.arcTo(x, y + h, x, y, r);
+        target.arcTo(x, y, x + w, y, r);
+        target.closePath();
+      }
+
+      function fillRound(target, x, y, w, h, radius, fill) {
+        roundedRect(target, x, y, w, h, radius);
+        target.fillStyle = fill;
+        target.fill();
+      }
+
+      function setFont(target, size, weight = 500) {
+        target.font = `${weight} ${size}px Montserrat, Arial, sans-serif`;
+        target.textBaseline = "top";
+      }
+
+      function wrapLines(target, text, maxWidth) {
+        const words = text.split(/\s+/);
+        const lines = [];
+        let line = "";
+        for (const word of words) {
+          const candidate = line ? `${line} ${word}` : word;
+          if (line && target.measureText(candidate).width > maxWidth) {
+            lines.push(line);
+            line = word;
+          } else {
+            line = candidate;
+          }
+        }
+        if (line) lines.push(line);
+        return lines;
+      }
+
+      function drawWrapped(target, text, x, y, maxWidth, lineHeight, color) {
+        target.fillStyle = color;
+        const lines = wrapLines(target, text, maxWidth);
+        lines.forEach((line, index) => target.fillText(line, x, y + index * lineHeight));
+        return lines.length;
+      }
+
+      function bubbleMotion(time, start) {
+        const opacity = appleEase(range(time, start, start + 180));
+        const movement = appleEase(range(time, start, start + 220));
+        const zoom = appleEase(range(time, start, start + 240));
+        return {
+          opacity,
+          translateY: 8 * (1 - movement),
+          scale: 246 / 256 + (10 / 256) * zoom
+        };
+      }
+
+      function drawMessageBubble(target, options) {
+        const {
+          x, y, width, text, assistant, time, start,
+          minHeight = 44
+        } = options;
+        if (time < start) return 0;
+
+        setFont(target, 18, 500);
+        const textWidth = assistant ? 318 : 266;
+        const lines = wrapLines(target, text || "", textWidth);
+        const height = Math.max(minHeight, 20 + Math.max(1, lines.length) * 22);
+        const motion = bubbleMotion(time, start);
+        const cx = x + width / 2;
+        const cy = y + height / 2;
+
+        target.save();
+        target.globalAlpha = motion.opacity;
+        target.translate(cx, cy + motion.translateY);
+        target.scale(motion.scale, motion.scale);
+        target.translate(-cx, -cy);
+        fillRound(target, x, y, width, height, 14, assistant ? C.surface : C.user);
+        target.fillStyle = C.text;
+        lines.forEach((line, index) => target.fillText(line, x + 10, y + 10 + index * 22));
+        target.restore();
+        return height;
+      }
+
+      function responseAt(time) {
+        if (time < 3780) return "";
+        if (time < 4140) return "I am ";
+        if (time < 4500) return "I am AURA, ";
+        if (time < 4920) return "I am AURA, your AI-powered ";
+        return "I am AURA, your AI-powered assistant.";
+      }
+
+      function stateAt(time) {
+        if (time < 2180) return "Ready";
+        if (time < 2520) return "Sending";
+        if (time < 3780) return "Thinking";
+        if (time < 5280) return "Streaming";
+        return "Ready";
+      }
+
+      function drawChip(target, x, text, visibility) {
+        if (visibility <= 0) return 0;
+        setFont(target, 14, 500);
+        const width = Math.ceil(target.measureText(text).width + 20);
+        target.save();
+        target.globalAlpha = visibility;
+        fillRound(target, x, 371, width, 27, 14, C.raised);
+        target.fillStyle = C.text;
+        target.fillText(text, x + 10, 376);
+        target.restore();
+        return width;
+      }
+
+      function drawScreen(time) {
+        sctx.setTransform(2, 0, 0, 2, 0, 0);
+        sctx.clearRect(0, 0, 368, 448);
+        sctx.fillStyle = C.screen;
+        sctx.fillRect(0, 0, 368, 448);
+
+        // Header: exact 368 x 40 LVGL geometry.
+        sctx.fillStyle = C.surface;
+        sctx.fillRect(0, 0, 368, 40);
+        setFont(sctx, 24, 400);
+        sctx.fillStyle = C.text;
+        sctx.fillText("‹", 12, 5);
+        setFont(sctx, 18, 600);
+        sctx.fillText("AI Assist", 44, 2);
+        setFont(sctx, 10, 500);
+        sctx.fillStyle = C.muted;
+        sctx.fillText(stateAt(time), 45, 27);
+        sctx.fillStyle = C.success;
+        sctx.fillText("Wi-Fi", 218, 15);
+        setFont(sctx, 12, 500);
+        sctx.fillStyle = C.muted;
+        sctx.fillText("Clear", 326, 14);
+
+        // Three production tabs at y=43, h=34, 6 px separation.
+        const tabY = 43;
+        const tabs = [
+          { x: 8, label: "I Sign", active: false },
+          { x: 126, label: "Listen", active: false },
+          { x: 244, label: "AI Chat", active: true }
+        ];
+        setFont(sctx, 14, 550);
+        for (const tab of tabs) {
+          fillRound(sctx, tab.x, tabY, 112, 34, 10, tab.active ? C.user : C.raised);
+          sctx.fillStyle = C.text;
+          const tw = sctx.measureText(tab.label).width;
+          sctx.fillText(tab.label, tab.x + (112 - tw) / 2, tabY + 8);
+        }
+
+        // Clip the production message viewport: x=8, y=82, w=352, h=286.
+        sctx.save();
+        sctx.beginPath();
+        sctx.rect(8, 82, 352, 286);
+        sctx.clip();
+
+        drawMessageBubble(sctx, {
+          x: 12, y: 88, width: 344,
+          text: "Sign a message. Pause for one second when finished.",
+          assistant: true, time, start: 350
+        });
+
+        drawMessageBubble(sctx, {
+          x: 70, y: 154, width: 286,
+          text: "Who are you?",
+          assistant: false, time, start: 2180
+        });
+
+        let assistantText = "";
+        if (time >= 2520 && time < 3780) {
+          const frame = Math.floor((time - 2520) / 320) % 3;
+          assistantText = [".", "..", "..."][frame];
+        } else if (time >= 3780) {
+          assistantText = responseAt(time);
+        }
+        drawMessageBubble(sctx, {
+          x: 12, y: 208, width: 344,
+          text: assistantText,
+          assistant: true, time, start: 2520
+        });
+        sctx.restore();
+
+        // Composer: exact y=368, h=80 production layout.
+        sctx.fillStyle = C.surface;
+        sctx.fillRect(0, 368, 368, 80);
+        const chipFade = 1 - smoothstep(range(time, 2000, 2200));
+        let chipX = 8;
+        const chipSpecs = [
+          ["Who", 950],
+          ["are", 1200],
+          ["you?", 1450]
+        ];
+        for (const [text, start] of chipSpecs) {
+          const visible = appleEase(range(time, start, start + 180)) * chipFade;
+          const width = drawChip(sctx, chipX, text, visible);
+          if (width) chipX += width + 5;
+        }
+        if (time < 950 || time > 2200) {
+          setFont(sctx, 16, 500);
+          sctx.fillStyle = C.muted;
+          sctx.fillText("Sign a prompt...", 8, 375);
+        }
+
+        sctx.fillStyle = C.track;
+        sctx.fillRect(8, 402, 352, 3);
+        const endpoint = time < 1500 ? 0 : time < 2180 ? smoothstep(range(time, 1500, 2180)) : 0;
+        sctx.fillStyle = C.accent;
+        sctx.fillRect(8, 402, 352 * endpoint, 3);
+
+        const buttons = [
+          [6, "Undo"], [96, "Clear"], [186, "Send"], [276, stateAt(time) === "Thinking" || stateAt(time) === "Streaming" ? "Stop" : "Retry"]
+        ];
+        setFont(sctx, 14, 500);
+        for (const [x, label] of buttons) {
+          fillRound(sctx, x, 409, 78, 34, 9, C.raised);
+          sctx.fillStyle = C.text;
+          const tw = sctx.measureText(label).width;
+          sctx.fillText(label, x + (78 - tw) / 2, 417);
+        }
+      }
+
+      function drawDevice(time) {
+        const reveal = appleEase(range(time, 0, 900));
+        const settle = appleEase(range(time, 0, 1150));
+        const deviceX = 1110;
+        const deviceY = 178;
+        const deviceW = 566;
+        const deviceH = 704;
+        const screenScale = 1.42;
+        const screenW = 368 * screenScale;
+        const screenH = 448 * screenScale;
+        const screenX = deviceX + (deviceW - screenW) / 2;
+        const screenY = deviceY + (deviceH - screenH) / 2;
+
+        ctx.save();
+        ctx.globalAlpha = reveal;
+        const cx = deviceX + deviceW / 2;
+        const cy = deviceY + deviceH / 2;
+        ctx.translate(cx, cy + 28 * (1 - settle));
+        ctx.rotate((-1.8 * (1 - settle)) * Math.PI / 180);
+        const scale = 0.955 + 0.045 * settle;
+        ctx.scale(scale, scale);
+        ctx.translate(-cx, -cy);
+
+        ctx.shadowColor = "rgba(0, 0, 0, 0.62)";
+        ctx.shadowBlur = 70;
+        ctx.shadowOffsetY = 34;
+        const shell = ctx.createLinearGradient(deviceX, deviceY, deviceX + deviceW, deviceY + deviceH);
+        shell.addColorStop(0, "#2a2d32");
+        shell.addColorStop(0.18, "#090a0c");
+        shell.addColorStop(0.74, "#111318");
+        shell.addColorStop(1, "#30343a");
+        fillRound(ctx, deviceX, deviceY, deviceW, deviceH, 92, shell);
+        ctx.shadowColor = "transparent";
+
+        // Inner polished bezel.
+        const bezel = ctx.createLinearGradient(screenX, screenY, screenX + screenW, screenY + screenH);
+        bezel.addColorStop(0, "#111319");
+        bezel.addColorStop(0.5, "#020304");
+        bezel.addColorStop(1, "#1c2026");
+        fillRound(ctx, screenX - 13, screenY - 13, screenW + 26, screenH + 26, 70, bezel);
+
+        drawScreen(time);
+        ctx.save();
+        roundedRect(ctx, screenX, screenY, screenW, screenH, 58);
+        ctx.clip();
+        ctx.drawImage(screen, screenX, screenY, screenW, screenH);
+
+        // Restrained OLED/glass highlight that leaves the UI readable.
+        const shine = ctx.createLinearGradient(screenX, screenY, screenX + screenW, screenY + screenH);
+        shine.addColorStop(0, "rgba(255,255,255,0.10)");
+        shine.addColorStop(0.17, "rgba(255,255,255,0.025)");
+        shine.addColorStop(0.50, "rgba(255,255,255,0)");
+        shine.addColorStop(1, "rgba(113,183,255,0.035)");
+        ctx.fillStyle = shine;
+        ctx.fillRect(screenX, screenY, screenW, screenH);
+        ctx.restore();
+
+        // Side control detail.
+        fillRound(ctx, deviceX + deviceW - 3, deviceY + 238, 12, 74, 6, "#15171b");
+        fillRound(ctx, deviceX + deviceW - 2, deviceY + 340, 10, 42, 5, "#15171b");
+        ctx.restore();
+      }
+
+      function drawBackground(time) {
+        const bg = ctx.createRadialGradient(1350, 505, 80, 1180, 520, 1050);
+        bg.addColorStop(0, "#182436");
+        bg.addColorStop(0.42, "#090d14");
+        bg.addColorStop(1, "#030406");
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const bloom = ctx.createRadialGradient(1440, 500, 0, 1440, 500, 460);
+        bloom.addColorStop(0, "rgba(67, 139, 255, 0.18)");
+        bloom.addColorStop(1, "rgba(67, 139, 255, 0)");
+        ctx.fillStyle = bloom;
+        ctx.fillRect(900, 20, 960, 960);
+
+        // Subtle floor reflection.
+        const floor = ctx.createLinearGradient(0, 790, 0, 1080);
+        floor.addColorStop(0, "rgba(255,255,255,0)");
+        floor.addColorStop(1, "rgba(255,255,255,0.025)");
+        ctx.fillStyle = floor;
+        ctx.fillRect(0, 760, WIDTH, 320);
+      }
+
+      function drawCopy(time) {
+        const reveal = appleEase(range(time, 240, 1200));
+        ctx.save();
+        ctx.globalAlpha = reveal;
+        ctx.translate(0, 20 * (1 - reveal));
+
+        setFont(ctx, 20, 650);
+        ctx.fillStyle = "#77a9ff";
+        ctx.fillText("AURA · AI ASSIST", 176, 288);
+
+        setFont(ctx, 78, 560);
+        ctx.fillStyle = "#f5f7fb";
+        ctx.fillText("Ask with", 170, 350);
+        ctx.fillText("a gesture.", 170, 438);
+
+        setFont(ctx, 27, 430);
+        ctx.fillStyle = "#9ca8b8";
+        drawWrapped(
+          ctx,
+          "A conversational AI interface designed for people who communicate through signs.",
+          176,
+          568,
+          650,
+          42,
+          "#9ca8b8"
+        );
+
+        const completed = appleEase(range(time, 5160, 5700));
+        ctx.globalAlpha = reveal * completed;
+        fillRound(ctx, 176, 726, 310, 52, 26, "rgba(88,166,255,0.12)");
+        setFont(ctx, 18, 600);
+        ctx.fillStyle = "#bcd4ff";
+        ctx.fillText("Response streamed in real time", 201, 741);
+        ctx.restore();
+      }
+
+      function drawFrame(time) {
+        const bounded = clamp(time, 0, DURATION_MS);
+        drawBackground(bounded);
+        drawCopy(bounded);
+        drawDevice(bounded);
+
+        // Soft whole-film fade at the very end.
+        const fade = smoothstep(range(bounded, 7420, DURATION_MS));
+        if (fade > 0) {
+          ctx.fillStyle = `rgba(3,4,6,${fade})`;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        }
+      }
+
+      async function loadAssets() {
+        const loaded = await fontFace.load();
+        document.fonts.add(loaded);
+        await document.fonts.ready;
+        drawFrame(0);
+        window.__demoReady = true;
+      }
+
+      window.renderAtForPoster = (time) => drawFrame(time);
+      window.renderUiPng = (time) => {
+        drawScreen(clamp(time, 0, DURATION_MS));
+        return screen.toDataURL("image/png");
+      };
+
+      window.startRender = async () => {
+        await document.fonts.ready;
+        const stream = film.captureStream(FPS);
+        const candidates = [
+          "video/mp4;codecs=avc1.42E01E",
+          "video/mp4;codecs=avc1",
+          "video/webm;codecs=vp9"
+        ];
+        const mimeType = candidates.find(type => MediaRecorder.isTypeSupported(type));
+        if (!mimeType) throw new Error("No supported browser video encoder was found.");
+
+        const chunks = [];
+        const recorder = new MediaRecorder(stream, {
+          mimeType,
+          videoBitsPerSecond: 14_000_000
+        });
+        recorder.ondataavailable = event => {
+          if (event.data && event.data.size) chunks.push(event.data);
+        };
+
+        const stopped = new Promise((resolve, reject) => {
+          recorder.onerror = event => reject(event.error || new Error("MediaRecorder failed"));
+          recorder.onstop = () => resolve();
+        });
+
+        recorder.start(250);
+        const began = performance.now();
+        await new Promise(resolve => {
+          function tick(now) {
+            const elapsed = now - began;
+            drawFrame(elapsed);
+            if (elapsed >= DURATION_MS) {
+              resolve();
+            } else {
+              requestAnimationFrame(tick);
+            }
+          }
+          requestAnimationFrame(tick);
+        });
+        await new Promise(resolve => setTimeout(resolve, 120));
+        recorder.stop();
+        await stopped;
+
+        const blob = new Blob(chunks, { type: mimeType });
+        const extension = mimeType.startsWith("video/mp4") ? "mp4" : "webm";
+        const anchor = document.createElement("a");
+        anchor.href = URL.createObjectURL(blob);
+        anchor.download = `aura_ai_chat_demo.${extension}`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.__renderResult = { mimeType, bytes: blob.size, extension };
+        window.__renderDone = true;
+        return window.__renderResult;
+      };
+
+      loadAssets().catch(error => {
+        window.__renderError = String(error && error.stack || error);
+        console.error(error);
+      });
+    })();
+  </script>
+</body>
+</html>

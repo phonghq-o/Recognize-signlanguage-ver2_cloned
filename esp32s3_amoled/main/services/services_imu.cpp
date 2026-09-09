@@ -12,6 +12,9 @@
 #include "services_imu.h"
 #include "drivers_qmi8658.h"
 #include "services_lcd.h"
+#include <cstring>
+#include "services_flexsensor.h"
+#include "ai_model/prepare_data.h"
 #if CONFIG_AURA_PROFILE_GESTURE_BLE
 #include "services_ble_gatt.h"
 #include "services_ble_hid_mouse.h"
@@ -245,7 +248,7 @@ static void imu_task(void *arg) {
             s_calibrating = true;
             calibrate_gyro();
             save_gyro_offsets_to_nvs();
-            s_calibration_done_count++;
+            __atomic_add_fetch(&s_calibration_done_count, 1U, __ATOMIC_RELAXED);
             s_calibrating = false;
         }
 
@@ -286,6 +289,11 @@ static void imu_task(void *arg) {
                 // ESP_LOGI(TAG,"YPR: %.1f, %.1f, %.1f",
                 //          ypr.yaw, ypr.pitch, ypr.roll);
                 lcd_service_set_imu_values(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, sample.temperature_c, true);
+                float flex_values[FLEX_SENSOR_COUNT] = {0.0f};
+                if (!get_latest_flex_values_normalized(flex_values, FLEX_SENSOR_COUNT)) {
+                    memset(flex_values, 0, sizeof(flex_values));
+                }
+                push_sample(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, flex_values, FLEX_SENSOR_COUNT);
 #if CONFIG_AURA_PROFILE_GESTURE_BLE
                 ble_gatt_service_update_imu(f_ax, f_ay, f_az, f_gx, f_gy, f_gz, ypr.yaw, ypr.pitch, ypr.roll);
                 if (ble_hid_mouse_is_enabled()) {

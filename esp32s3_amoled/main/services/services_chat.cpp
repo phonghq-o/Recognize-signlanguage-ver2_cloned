@@ -67,7 +67,7 @@ static AiUtterance s_last_utterance = {};
 static bool s_have_last_utterance = false;
 static volatile bool s_cancel_requested = false;
 static bool s_busy = false;
-static ChatServiceMode s_mode = CHAT_SERVICE_ASSISTANT;
+static ChatServiceMode s_mode = CHAT_SERVICE_DIRECT_COMMUNICATION;
 
 static bool backend_url_is_valid(const char *url)
 {
@@ -381,7 +381,9 @@ static bool perform_request(const char *body,
     config.event_handler = http_event_handler;
     config.user_data = context;
     config.crt_bundle_attach = esp_crt_bundle_attach;
-    config.keep_alive_enable = true;
+    // Render's proxy can reap idle keep-alive sockets. Each chat turn creates
+    // a fresh client anyway, so a fresh TLS connection is more predictable.
+    config.keep_alive_enable = false;
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (client == nullptr) {
         return false;
@@ -405,6 +407,14 @@ static bool perform_request(const char *body,
     if (status > 0 && (status < 200 || status >= 300)) {
         context->failed = true;
     }
+    ESP_LOGI(TAG,
+             "Chat HTTP result=%s (0x%x) status=%d acknowledged=%d done=%d failed=%d",
+             esp_err_to_name(result),
+             (unsigned)result,
+             status,
+             (int)context->acknowledged,
+             (int)context->done,
+             (int)context->failed);
     esp_http_client_cleanup(client);
     return result == ESP_OK && status >= 200 && status < 300 && context->done && !context->failed;
 }
@@ -458,10 +468,7 @@ static void handle_utterance(const AiUtterance &utterance)
                    false);
         return;
     }
-    for (int i = 0; i < 50 && !wifi_service_time_is_synced(); ++i) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    if (!wifi_service_time_is_synced()) {
+    if (!wifi_service_wait_time_synced(pdMS_TO_TICKS(20000))) {
         post_event(CHAT_UI_EVENT_ERROR,
                    CHAT_UI_ERROR,
                    "Clock sync failed. Check internet access and retry.",

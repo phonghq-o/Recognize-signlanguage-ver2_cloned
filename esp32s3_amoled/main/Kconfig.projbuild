@@ -52,4 +52,15 @@ config AURA_SERIAL_CHAT_TEST
         the development device secret. Enable only for controlled testing and
         disable it for every production build.
 
+config AURA_SERIAL_SD_UPLOAD
+    bool "Enable serial SD animation upload commands"
+    depends on AURA_PROFILE_ASSISTIVE_CORE
+    default n
+    help
+        Keeps the development serial command task available for transferring
+        JPEG animation assets to the microSD card without enabling serial chat
+        test mode. Normal sensors, audio, TinyML, and assistive services remain
+        active. Disable this option for production firmware after provisioning
+        the card.
+
 endmenu

@@ -670,13 +670,18 @@ static void uart_rx_task(void *arg) {
                     }
                     flexsensor_filter_raw_values(raw_values, filtered_values);
                     memcpy(s_values, filtered_values, sizeof(filtered_values));
-                    if (get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT)) {
-                        lcd_service_set_flex_values(scaled_values, FLEX_SENSOR_COUNT);
+                    const bool has_normalized_values =
+                        get_latest_flex_values_normalized(scaled_values, FLEX_SENSOR_COUNT);
+                    if (!has_normalized_values) {
+                        memset(scaled_values, 0, sizeof(scaled_values));
+                    }
+                    lcd_service_set_flex_values(filtered_values, scaled_values, FLEX_SENSOR_COUNT);
 #if CONFIG_AURA_PROFILE_GESTURE_BLE
+                    if (has_normalized_values) {
                         ble_gatt_service_update_flex(scaled_values, FLEX_SENSOR_COUNT);
                         update_mouse_buttons_from_flex(scaled_values);
-#endif
                     }
+#endif
                     s_valid_frame_count++;
                     s_response_received = true;
                 }

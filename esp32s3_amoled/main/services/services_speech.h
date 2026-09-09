@@ -20,10 +20,18 @@ typedef struct {
     UBaseType_t task_priority;
 } SpeechServiceConfig;
 
+typedef enum {
+    SPEECH_RECORDING_STARTED = 0,
+    SPEECH_RECORDING_UNAVAILABLE,
+    SPEECH_RECORDING_BUSY,
+    SPEECH_RECORDING_QUEUE_FULL,
+} SpeechRecordingResult;
+
 bool speech_service_start(const SpeechServiceConfig *cfg);
-bool speech_service_begin_recording(void);
+SpeechRecordingResult speech_service_begin_recording(void);
 bool speech_service_finish_recording(void);
 void speech_service_cancel(void);
+bool speech_service_is_available(void);
 bool speech_service_is_recording(void);
 bool speech_service_is_busy(void);
 bool speech_service_set_backend_url(const char *url);

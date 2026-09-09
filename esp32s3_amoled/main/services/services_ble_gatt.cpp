@@ -13,7 +13,6 @@
 #include "esp_bt_device.h"
 #include "nvs.h"
 #include "esp_timer.h"
-#include "ai_model/prepare_data.h"
 static const char *TAG = "BLE_GATT_SERVICE";
 
 namespace {
@@ -830,9 +829,6 @@ void ble_gatt_service_update_imu(float ax, float ay, float az, float gx, float g
     s_ypr_values[1] = pitch;
     s_ypr_values[2] = roll;
     s_timestamp_ms = esp_timer_get_time() / 1000;
-    push_sample(s_imu_values[0], s_imu_values[1], s_imu_values[2],
-                s_imu_values[3], s_imu_values[4], s_imu_values[5],
-				s_flex_values, 5);
     notify_sensor_json_if_enabled();
 }
 

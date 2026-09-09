@@ -32,7 +32,7 @@ static uint8_t s_candidate_count = 0;
 static uint8_t s_last_committed_label = UINT8_MAX;
 static bool s_released_since_commit = true;
 static bool s_busy = false;
-static bool s_enabled = false;
+static bool s_enabled = true;
 static int64_t s_neutral_started_ms = 0;
 static uint8_t s_last_progress = 0;
 

@@ -1,0 +1,115 @@
+# ==============================================================================
+# OpenCode / Ripgrep / Git Ignore Rules - Optimized for Low TPM / Token Budget
+# ==============================================================================
+
+# 1. Version Control & Virtual Environments
+.git/
+**/.git/**
+.venv/
+**/.venv/**
+**/venv/**
+**/env/**
+**/__pycache__/**
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/.pytest_cache/**
+**/.mypy_cache/**
+**/.ruff_cache/**
+node_modules/
+**/node_modules/**
+
+# 2. Heavy 3D / CAD Tooling and Embedded Portable Runtimes (~19M tokens)
+**/tools/**
+**/blender-portable/**
+**/cad_runtime/**
+
+# 3. External Embedded ESP Components (TensorFlow Lite Micro, etc.)
+**/components/esp-tflite-micro/**
+**/components/esp-nn/**
+**/components/SensorLib/**
+**/components/XPowersLib/**
+**/managed_components/**
+
+# 4. Massive Datasets, 3D Assets & External Archives (>54 GB)
+SignAvatars/
+**/SignAvatars/**
+BKI26/
+**/BKI26/**
+Bootcamp Training Documents*/
+**/Bootcamp Training Documents*/**
+esp32s3_pixel_video/
+**/esp32s3_pixel_video/**
+data/
+**/data/**
+**/demo/asl_research_pack/**
+**/demo/sd_animation_pack/**
+**/HARDataset/**
+**/Paper/**
+Machine_learning_model/Tiny_ML_QAT/dummy_data.h
+**/dummy_data.h
+thesis/img/
+**/*.ipynb
+*.h5
+*.pkl
+*.pickle
+*.npy
+*.npz
+*.tflite
+*.csv
+*.skl
+*.ani
+
+# 5. Embedded ESP-IDF Build Directories and Intermediate Artifacts
+build/
+build-*/
+**/build/**
+**/build-*/**
+dependencies.lock
+*.bin
+*.elf
+*.map
+*.a
+*.o
+*.obj
+*.S.obj
+sdkconfig.old
+
+# 6. Media, Audio & Binary Files
+*.pdf
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.pcm
+*.mp3
+*.wav
+*.aac
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.bmp
+*.ico
+*.zip
+*.tar.*
+*.tar
+*.gz
+*.rar
+*.7z
+
+# 7. Temporary / Scratch / Secret Files
+tmp/
+**/tmp/**
+export/
+**/export/**
+output/
+**/output/**
+New folder/
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+backend/.env
+backend/.env.*
+!backend/.env.example

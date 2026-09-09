@@ -4,38 +4,19 @@
 
 #include "lvgl.h"
 
-#define SENSOR_HISTORY_SECONDS (5)
-#define SENSOR_SAMPLE_PERIOD_MS (100)
-#define SENSOR_HISTORY_POINTS ((SENSOR_HISTORY_SECONDS * 1000) / SENSOR_SAMPLE_PERIOD_MS)
-#define FLEX_DISPLAY_MIN_Q (0)
-#define FLEX_DISPLAY_MAX_Q (10000)
-#define FLEX_DISPLAY_Q_FACTOR (100.0f)
-#define ACCEL_DISPLAY_MIN (-8000)
-#define ACCEL_DISPLAY_MAX (8000)
-#define GYRO_DISPLAY_MIN (-100000)
-#define GYRO_DISPLAY_MAX (100000)
+#define FLEX_UI_SENSOR_COUNT (5)
+#define FLEX_LINK_TIMEOUT_MS (1000U)
 
-enum SensorChannelId {
-    SENSOR_CH_F1 = 0,
-    SENSOR_CH_F2,
-    SENSOR_CH_F3,
-    SENSOR_CH_F4,
-    SENSOR_CH_F5,
-    SENSOR_CH_AX,
-    SENSOR_CH_AY,
-    SENSOR_CH_AZ,
-    SENSOR_CH_GX,
-    SENSOR_CH_GY,
-    SENSOR_CH_GZ,
-    SENSOR_CH_COUNT,
-};
-
-static lv_obj_t *s_sensor_charts[SENSOR_CH_COUNT] = {0};
-static lv_chart_series_t *s_sensor_series[SENSOR_CH_COUNT] = {0};
-static lv_obj_t *s_sensor_value_labels[SENSOR_CH_COUNT] = {0};
+static lv_obj_t *s_flex_bars[FLEX_UI_SENSOR_COUNT] = {0};
+static lv_obj_t *s_flex_percent_labels[FLEX_UI_SENSOR_COUNT] = {0};
+static lv_obj_t *s_flex_raw_labels[FLEX_UI_SENSOR_COUNT] = {0};
+static lv_obj_t *s_connection_badge = NULL;
+static lv_obj_t *s_connection_label = NULL;
 static lv_obj_t *s_uart_stats_label = NULL;
 static uint32_t s_uart_req_sent = 0;
 static uint32_t s_uart_rx_frames = 0;
+static uint32_t s_last_observed_rx_frames = 0;
+static uint32_t s_last_rx_progress_ms = 0;
 static float s_sample_frequency_hz = 0.0f;
 static float s_qmi_temperature_c = 0.0f;
 static bool s_has_temperature = false;
@@ -80,176 +61,127 @@ static int32_t clamp_i32(int32_t value, int32_t min_value, int32_t max_value)
 
 static void update_info_box_label(void)
 {
-    if (s_uart_stats_label == NULL) {
+    if (s_uart_stats_label == NULL || s_connection_badge == NULL || s_connection_label == NULL) {
         return;
     }
+
+    const uint32_t now_ms = lv_tick_get();
+    if (s_uart_rx_frames != s_last_observed_rx_frames) {
+        s_last_observed_rx_frames = s_uart_rx_frames;
+        s_last_rx_progress_ms = now_ms;
+    }
+
+    const bool connected = s_uart_rx_frames > 0 &&
+                           (uint32_t)(now_ms - s_last_rx_progress_ms) <= FLEX_LINK_TIMEOUT_MS;
+    const lv_color_t status_color = connected ? lv_color_hex(0x34C759) : lv_color_hex(0xFF453A);
+    lv_obj_set_style_bg_color(s_connection_badge, status_color, LV_PART_MAIN);
+    lv_label_set_text(s_connection_label, connected ? "C3 LINK LIVE" : "NO SENSOR DATA");
 
     uint32_t rate_tenths = 0;
     if (s_uart_req_sent > 0) {
         uint64_t scaled = (uint64_t)s_uart_rx_frames * 1000ULL;
         rate_tenths = (uint32_t)((scaled + (s_uart_req_sent / 2)) / s_uart_req_sent);
+        if (rate_tenths > 1000U) {
+            rate_tenths = 1000U;
+        }
     }
 
-    int32_t imu_hz_x10 = (int32_t)(s_sample_frequency_hz * 10.0f);
-    if (imu_hz_x10 < 0) {
-        imu_hz_x10 = 0;
-    }
-    int32_t imu_hz_i = imu_hz_x10 / 10;
-    int32_t imu_hz_f = imu_hz_x10 % 10;
-
+    const int32_t imu_hz_x10 = clamp_i32((int32_t)(s_sample_frequency_hz * 10.0f), 0, 9999);
     if (s_has_temperature) {
-        int32_t temp_x10 = (int32_t)(s_qmi_temperature_c * 10.0f);
-        bool temp_negative = (temp_x10 < 0);
-        int32_t temp_abs_x10 = temp_negative ? -temp_x10 : temp_x10;
-        int32_t temp_i = temp_abs_x10 / 10;
-        int32_t temp_f = temp_abs_x10 % 10;
-
+        const int32_t temp_x10 = (int32_t)(s_qmi_temperature_c * 10.0f);
+        const bool temp_negative = temp_x10 < 0;
+        const int32_t temp_abs_x10 = temp_negative ? -temp_x10 : temp_x10;
         lv_label_set_text_fmt(s_uart_stats_label,
-                              "sent=%lu\nrx=%lu\nrate=%lu.%01lu%%\nimu=%ld.%01ldHz\ntemp=%s%ld.%01ldC",
-                              (unsigned long)s_uart_req_sent,
+                              "UART 500k  RX %lu/%lu  %lu.%01lu%%\n"
+                              "S3 RX41 / TX42   IMU %ld.%01ldHz  %s%ld.%01ldC",
                               (unsigned long)s_uart_rx_frames,
+                              (unsigned long)s_uart_req_sent,
                               (unsigned long)(rate_tenths / 10),
                               (unsigned long)(rate_tenths % 10),
-                              (long)imu_hz_i,
-                              (long)imu_hz_f,
+                              (long)(imu_hz_x10 / 10),
+                              (long)(imu_hz_x10 % 10),
                               temp_negative ? "-" : "",
-                              (long)temp_i,
-                              (long)temp_f);
+                              (long)(temp_abs_x10 / 10),
+                              (long)(temp_abs_x10 % 10));
     } else {
         lv_label_set_text_fmt(s_uart_stats_label,
-                              "sent=%lu\nrx=%lu\nrate=%lu.%01lu%%\nimu=%ld.%01ldHz\ntemp=--",
-                              (unsigned long)s_uart_req_sent,
+                              "UART 500k  RX %lu/%lu  %lu.%01lu%%\n"
+                              "S3 RX41 / TX42   IMU --",
                               (unsigned long)s_uart_rx_frames,
+                              (unsigned long)s_uart_req_sent,
                               (unsigned long)(rate_tenths / 10),
-                              (unsigned long)(rate_tenths % 10),
-                              (long)imu_hz_i,
-                              (long)imu_hz_f);
+                              (unsigned long)(rate_tenths % 10));
     }
 }
 
-static void sensor_value_label_update(enum SensorChannelId channel, int32_t value)
+static void create_flex_sensor_card(lv_obj_t *parent, size_t index, int y)
 {
-    if (channel < 0 || channel >= SENSOR_CH_COUNT) {
-        return;
-    }
+    lv_obj_t *card = lv_obj_create(parent);
+    lv_obj_set_pos(card, 12, y);
+    lv_obj_set_size(card, 344, 52);
+    lv_obj_set_style_bg_color(card, lv_color_hex(0x111214), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(card, lv_color_hex(0x303238), LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(card, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *value_label = s_sensor_value_labels[channel];
-    if (value_label == NULL) {
-        return;
-    }
+    lv_obj_t *name_label = lv_label_create(card);
+    lv_label_set_text_fmt(name_label, "F%u", (unsigned)(index + 1));
+    lv_obj_set_style_text_color(name_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(name_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(name_label, 10, 7);
 
-    if (channel <= SENSOR_CH_F5) {
-        int32_t int_part = value / 100;
-        int32_t frac_part = value % 100;
-        if (frac_part < 0) {
-            frac_part = -frac_part;
-        }
-        lv_label_set_text_fmt(value_label, "%ld.%02ld", (long)int_part, (long)frac_part);
-    } else {
-        int32_t integer = value / 100;
-        int32_t fraction = value % 100;
-        if (fraction < 0) {
-            fraction = -fraction;
-        }
-        lv_label_set_text_fmt(value_label, "%ld.%02ld", (long)integer, (long)fraction);
-    }
+    s_flex_percent_labels[index] = lv_label_create(card);
+    lv_label_set_text(s_flex_percent_labels[index], "--.-%");
+    lv_obj_set_style_text_color(s_flex_percent_labels[index], lv_color_hex(0x64D2FF), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_flex_percent_labels[index], &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_pos(s_flex_percent_labels[index], 50, 7);
+
+    s_flex_raw_labels[index] = lv_label_create(card);
+    lv_label_set_text(s_flex_raw_labels[index], "RAW ----");
+    lv_obj_set_style_text_color(s_flex_raw_labels[index], lv_color_hex(0xA9ABB3), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_flex_raw_labels[index], &lv_font_montserrat_12, LV_PART_MAIN);
+    lv_obj_align(s_flex_raw_labels[index], LV_ALIGN_TOP_RIGHT, -10, 8);
+
+    s_flex_bars[index] = lv_bar_create(card);
+    lv_obj_set_pos(s_flex_bars[index], 50, 31);
+    lv_obj_set_size(s_flex_bars[index], 282, 10);
+    lv_bar_set_range(s_flex_bars[index], 0, 1000);
+    lv_bar_set_value(s_flex_bars[index], 0, LV_ANIM_OFF);
+    lv_obj_set_style_radius(s_flex_bars[index], 5, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_flex_bars[index], lv_color_hex(0x292B30), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_flex_bars[index], LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_flex_bars[index], 5, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_flex_bars[index], lv_color_hex(0x64D2FF), LV_PART_INDICATOR);
 }
 
-static void sensor_chart_push_value(enum SensorChannelId channel, int32_t value)
-{
-    if (channel < 0 || channel >= SENSOR_CH_COUNT) {
-        return;
-    }
-
-    if (s_sensor_charts[channel] == NULL || s_sensor_series[channel] == NULL) {
-        return;
-    }
-
-    lv_chart_set_next_value(s_sensor_charts[channel], s_sensor_series[channel], value);
-    lv_chart_refresh(s_sensor_charts[channel]);
-    sensor_value_label_update(channel, value);
-}
-
-static void create_sensor_chart_box(lv_obj_t *parent,
-                                    enum SensorChannelId channel,
-                                    const char *title,
-                                    int x,
-                                    int y,
-                                    int width,
-                                    int height,
-                                    int y_min,
-                                    int y_max)
+static lv_obj_t *create_uart_stats_box(lv_obj_t *parent)
 {
     lv_obj_t *box = lv_obj_create(parent);
-    lv_obj_set_pos(box, x, y);
-    lv_obj_set_size(box, width, height);
-    lv_obj_set_style_bg_color(box, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(box, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_pos(box, 12, 358);
+    lv_obj_set_size(box, 344, 76);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x111214), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_color(box, lv_color_hex(0x303238), LV_PART_MAIN);
     lv_obj_set_style_border_width(box, 1, LV_PART_MAIN);
-    lv_obj_set_style_radius(box, 6, LV_PART_MAIN);
+    lv_obj_set_style_radius(box, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(box, 0, LV_PART_MAIN);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *label = lv_label_create(box);
-    lv_label_set_text(label, title);
-    lv_obj_set_style_text_color(label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_align(label, LV_ALIGN_TOP_LEFT, 4, 0);
+    lv_obj_t *title = lv_label_create(box);
+    lv_label_set_text(title, "LINK DETAILS");
+    lv_obj_set_style_text_color(title, lv_color_hex(0xA9ABB3), LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_pos(title, 10, 7);
 
     lv_obj_t *value_label = lv_label_create(box);
-    lv_label_set_text(value_label, "--");
+    lv_label_set_text(value_label, "UART 500k  RX --/--  --.-%\nS3 RX41 / TX42   IMU --");
     lv_obj_set_style_text_color(value_label, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_text_font(value_label, &lv_font_montserrat_12, LV_PART_MAIN);
-    lv_obj_align(value_label, LV_ALIGN_TOP_RIGHT, -4, 0);
-
-    lv_obj_t *chart = lv_chart_create(box);
-    lv_obj_set_pos(chart, 2, 16);
-    lv_obj_set_size(chart, width - 6, height - 20);
-    lv_obj_set_style_bg_opa(chart, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(chart, 0, LV_PART_MAIN);
-    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
-    lv_chart_set_update_mode(chart, LV_CHART_UPDATE_MODE_SHIFT);
-    lv_chart_set_point_count(chart, SENSOR_HISTORY_POINTS);
-    lv_chart_set_div_line_count(chart, 0, 0);
-    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, y_min, y_max);
-    lv_obj_set_style_line_width(chart, 1, LV_PART_ITEMS);
-    lv_obj_set_style_size(chart, 0, LV_PART_INDICATOR);
-
-    lv_chart_series_t *series = lv_chart_add_series(chart, lv_color_white(), LV_CHART_AXIS_PRIMARY_Y);
-    for (int i = 0; i < SENSOR_HISTORY_POINTS; ++i) {
-        lv_chart_set_next_value(chart, series, 0);
-    }
-
-    s_sensor_charts[channel] = chart;
-    s_sensor_series[channel] = series;
-    s_sensor_value_labels[channel] = value_label;
-}
-
-static lv_obj_t *create_uart_stats_box(lv_obj_t *parent, int x, int y, int width, int height)
-{
-    lv_obj_t *box = lv_obj_create(parent);
-    lv_obj_set_pos(box, x, y);
-    lv_obj_set_size(box, width, height);
-    lv_obj_set_style_bg_color(box, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(box, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(box, 1, LV_PART_MAIN);
-    lv_obj_set_style_radius(box, 6, LV_PART_MAIN);
-    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *value_label = lv_label_create(box);
-    lv_label_set_text(value_label, "sent=--\nrx=--\nrate=--\nimu=--\ntemp=--");
-    lv_obj_set_style_text_color(value_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_10, LV_PART_MAIN);
-    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
-    lv_obj_set_style_pad_top(value_label, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_bottom(value_label, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_left(value_label, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_right(value_label, 0, LV_PART_MAIN);
-    lv_obj_set_style_text_line_space(value_label, 0, LV_PART_MAIN);
-    lv_label_set_long_mode(value_label, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(value_label, width - 8);
-    lv_obj_align(value_label, LV_ALIGN_TOP_LEFT, 0, 0);
-
+    lv_obj_set_style_text_line_space(value_label, 4, LV_PART_MAIN);
+    lv_obj_set_pos(value_label, 10, 27);
     return value_label;
 }
 
@@ -464,40 +396,40 @@ bool log_app_create(lv_obj_t *home_screen, lv_obj_t *log_screen, const LogAppCon
     s_screen_h = cfg->screen_h;
 
     lv_obj_t *log_title = lv_label_create(s_log_screen);
-    lv_label_set_text(log_title, "Sensor Charts (5s)");
+    lv_label_set_text(log_title, "FLEX");
     lv_obj_set_style_text_color(log_title, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_text_font(log_title, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_align(log_title, LV_ALIGN_TOP_LEFT, 12, 12);
 
+    lv_obj_t *subtitle = lv_label_create(s_log_screen);
+    lv_label_set_text(subtitle, "Live sensor diagnostics");
+    lv_obj_set_style_text_color(subtitle, lv_color_hex(0xA9ABB3), LV_PART_MAIN);
+    lv_obj_set_style_text_font(subtitle, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_set_pos(subtitle, 12, 37);
+
+    s_connection_badge = lv_obj_create(s_log_screen);
+    lv_obj_set_size(s_connection_badge, 116, 24);
+    lv_obj_set_pos(s_connection_badge, 240, 31);
+    lv_obj_set_style_bg_color(s_connection_badge, lv_color_hex(0xFF453A), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_connection_badge, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_connection_badge, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_connection_badge, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_connection_badge, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(s_connection_badge, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_connection_label = lv_label_create(s_connection_badge);
+    lv_label_set_text(s_connection_label, "NO SENSOR DATA");
+    lv_obj_set_style_text_color(s_connection_label, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_text_font(s_connection_label, &lv_font_montserrat_10, LV_PART_MAIN);
+    lv_obj_center(s_connection_label);
+
     lv_obj_add_flag(s_log_screen, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(s_log_screen, log_screen_gesture_cb, LV_EVENT_GESTURE, NULL);
 
-    const int box_w = 112;
-    const int box_h = 84;
-    const int gap_x = 8;
-    const int gap_y = 8;
-    const int start_x = 8;
-    const int start_y = 40;
-
-    s_uart_stats_label = create_uart_stats_box(s_log_screen,
-                                               start_x + (box_w + gap_x) * 2,
-                                               start_y + (box_h + gap_y) * 1,
-                                               box_w,
-                                               box_h);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F1, "F1", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F2, "F2", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F3, "F3", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 0, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
-   
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F4, "F4", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 1, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_F5, "F5", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 1, box_w, box_h, FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q);
-    
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AY, "AY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AZ, "AZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_AX, "AX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 2, box_w, box_h, ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GY, "GY", start_x + (box_w + gap_x) * 0, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GZ, "GZ", start_x + (box_w + gap_x) * 1, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
-    create_sensor_chart_box(s_log_screen, SENSOR_CH_GX, "GX", start_x + (box_w + gap_x) * 2, start_y + (box_h + gap_y) * 3, box_w, box_h, GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
+    for (size_t i = 0; i < FLEX_UI_SENSOR_COUNT; ++i) {
+        create_flex_sensor_card(s_log_screen, i, 64 + (int)i * 57);
+    }
+    s_uart_stats_label = create_uart_stats_box(s_log_screen);
 
     s_log_app_icon = lv_obj_create(s_home_screen);
     lv_obj_set_size(s_log_app_icon, 168, 72);
@@ -516,7 +448,7 @@ bool log_app_create(lv_obj_t *home_screen, lv_obj_t *log_screen, const LogAppCon
     s_log_icon_h = lv_obj_get_height(s_log_app_icon);
 
     lv_obj_t *app_name = lv_label_create(s_log_app_icon);
-    lv_label_set_text(app_name, "LOG APP\nSensor Log");
+    lv_label_set_text(app_name, "FLEX SENSORS\nLive diagnostics");
     lv_obj_set_style_text_color(app_name, lv_color_white(), LV_PART_MAIN);
     lv_obj_center(app_name);
 
@@ -533,17 +465,27 @@ void log_app_request_close(void)
     start_close_to_home_animation();
 }
 
-void log_app_set_flex_values(const float *values, size_t count)
+void log_app_set_flex_values(const uint16_t *raw_values, const float *normalized_values, size_t count)
 {
-    if (values == NULL || count < 5) {
+    if (raw_values == NULL || normalized_values == NULL || count < FLEX_UI_SENSOR_COUNT) {
         return;
     }
 
-    sensor_chart_push_value(SENSOR_CH_F1, clamp_i32((int32_t)(values[0] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
-    sensor_chart_push_value(SENSOR_CH_F2, clamp_i32((int32_t)(values[1] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
-    sensor_chart_push_value(SENSOR_CH_F3, clamp_i32((int32_t)(values[2] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
-    sensor_chart_push_value(SENSOR_CH_F4, clamp_i32((int32_t)(values[3] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
-    sensor_chart_push_value(SENSOR_CH_F5, clamp_i32((int32_t)(values[4] * FLEX_DISPLAY_Q_FACTOR), FLEX_DISPLAY_MIN_Q, FLEX_DISPLAY_MAX_Q));
+    for (size_t i = 0; i < FLEX_UI_SENSOR_COUNT; ++i) {
+        const int32_t percent_x10 = clamp_i32((int32_t)(normalized_values[i] * 10.0f + 0.5f), 0, 1000);
+        if (s_flex_bars[i] != NULL) {
+            lv_bar_set_value(s_flex_bars[i], percent_x10, LV_ANIM_OFF);
+        }
+        if (s_flex_percent_labels[i] != NULL) {
+            lv_label_set_text_fmt(s_flex_percent_labels[i],
+                                  "%ld.%01ld%%",
+                                  (long)(percent_x10 / 10),
+                                  (long)(percent_x10 % 10));
+        }
+        if (s_flex_raw_labels[i] != NULL) {
+            lv_label_set_text_fmt(s_flex_raw_labels[i], "RAW %u", (unsigned)raw_values[i]);
+        }
+    }
 }
 
 void log_app_set_flex_uart_stats(uint32_t req_sent, uint32_t rx_frames)
@@ -584,17 +526,10 @@ void log_app_set_imu_values(float ax,
     s_has_temperature = true;
     update_info_box_label();
 
-    int32_t ax_q = clamp_i32((int32_t)(ax * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-    int32_t ay_q = clamp_i32((int32_t)(ay * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-    int32_t az_q = clamp_i32((int32_t)(az * 100.0f), ACCEL_DISPLAY_MIN, ACCEL_DISPLAY_MAX);
-    int32_t gx_q = clamp_i32((int32_t)(gx * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
-    int32_t gy_q = clamp_i32((int32_t)(gy * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
-    int32_t gz_q = clamp_i32((int32_t)(gz * 100.0f), GYRO_DISPLAY_MIN, GYRO_DISPLAY_MAX);
-
-    sensor_chart_push_value(SENSOR_CH_AX, ax_q);
-    sensor_chart_push_value(SENSOR_CH_AY, ay_q);
-    sensor_chart_push_value(SENSOR_CH_AZ, az_q);
-    sensor_chart_push_value(SENSOR_CH_GX, gx_q);
-    sensor_chart_push_value(SENSOR_CH_GY, gy_q);
-    sensor_chart_push_value(SENSOR_CH_GZ, gz_q);
+    (void)ax;
+    (void)ay;
+    (void)az;
+    (void)gx;
+    (void)gy;
+    (void)gz;
 }

@@ -30,6 +30,7 @@
 #include "services_speech.h"
 #include "services_ota.h"
 #include "services_debug_console.h"
+#include "sign_animation_player.h"
 #endif
 
 extern "C" void app_main() {
@@ -106,7 +107,7 @@ extern "C" void app_main() {
     audio_cfg.i2s_din_pin = GPIO_NUM_10;
     audio_cfg.sample_rate = 16000;
     audio_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_384;
-    audio_cfg.voice_volume = 40;
+    audio_cfg.voice_volume = 75;
     // *_MAX is the enum's exclusive upper-bound sentinel, not a gain setting.
     // Writing it to ES8311 ADC register 0x16 sets ADC_RAMCLR and produces silence.
     // The measured 18 dB capture was only -44 dBFS peak, so use the highest
@@ -263,7 +264,7 @@ extern "C" void app_main() {
     ChatServiceConfig chat_cfg = {};
     chat_cfg.backend_url = CONFIG_AURA_BACKEND_URL;
     chat_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
-    chat_cfg.request_timeout_ms = 20000;
+    chat_cfg.request_timeout_ms = 35000;
     chat_cfg.max_output_tokens = 180;
 #if CONFIG_AURA_SERIAL_CHAT_TEST
     chat_cfg.task_stack_bytes = 12 * 1024;
@@ -282,7 +283,10 @@ extern "C" void app_main() {
     speech_cfg.device_secret = CONFIG_AURA_DEVICE_SECRET;
     speech_cfg.sample_rate = 16000;
     speech_cfg.max_recording_ms = 10000;
-    speech_cfg.request_timeout_ms = 25000;
+    // Render's free tier can close or delay the first TLS connection while it
+    // wakes. Keep the PCM for one retry and give each attempt enough time to
+    // reach the backend's bounded provider call.
+    speech_cfg.request_timeout_ms = 45000;
     speech_cfg.task_stack_bytes = 16 * 1024;
     speech_cfg.task_priority = 4;
     if (!speech_service_start(&speech_cfg)) {
@@ -290,13 +294,20 @@ extern "C" void app_main() {
         vTaskDelete(nullptr);
     }
 
+    // The speech task needs one contiguous 16 KiB internal stack. Reserve it
+    // before the two smaller JPEG worker stacks, then start the animation
+    // pipeline while the heap is still unfragmented by HTTPS/TLS activity.
+    if (!sign_animation_player_prepare_pipeline()) {
+        ESP_LOGE("APP", "JPEG animation pipeline reservation failed");
+    }
+
     if (!ota_service_confirm_running_image()) {
         ESP_LOGW("APP", "Could not confirm OTA image state");
     }
 
-#if CONFIG_AURA_SERIAL_CHAT_TEST
+#if CONFIG_AURA_SERIAL_CHAT_TEST || CONFIG_AURA_SERIAL_SD_UPLOAD
     if (!debug_console_service_start()) {
-        ESP_LOGE("APP", "Development serial chat console start failed");
+        ESP_LOGE("APP", "Development serial command console start failed");
     }
 #endif
 #endif

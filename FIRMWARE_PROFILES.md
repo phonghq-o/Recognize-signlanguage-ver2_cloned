@@ -42,6 +42,7 @@ Included:
 - Offline sign-to-speech output.
 - AI Chat over authenticated HTTPS.
 - Microphone speech interpretation.
+- WebSocket PCM streaming during microphone capture, with HTTPS batch fallback.
 - Text and SD-backed sign animation output.
 - Wi-Fi provisioning, settings, OTA confirmation, RTC, and battery services.
 
@@ -105,17 +106,24 @@ It never deletes source files or the other profile's output.
 
 ## Verified build results
 
-Both profiles were clean-built with ESP-IDF 5.2 on August 23, 2026.
+Both profiles were clean-built with ESP-IDF 5.2 on August 26, 2026.
 
 | Profile | Firmware binary | OTA app-slot free | Static D/IRAM | Static IRAM |
 |---|---:|---:|---:|---:|
 | `gesture_ble` | 1,933,296 bytes | 1,081,360 bytes (36%) | 146,407 / 345,856 bytes | 16,383 / 16,384 bytes |
-| `assistive_core` | 2,273,248 bytes | 741,408 bytes (25%) | 165,887 / 345,856 bytes | 16,383 / 16,384 bytes |
+| `assistive_core` | 2,295,056 bytes | 719,600 bytes (24%) | 165,959 / 345,856 bytes | 16,383 / 16,384 bytes |
 
 The firmware files fit their current approximately 2.9 MB OTA application
 slots. The gesture image is smaller because the Wi-Fi, TLS, chat, speech
 upload, and animation services are not linked. The assistive image omits the
 Bluetooth controller, BLE host, HID, Air Mouse, and their screens.
+
+The live-speech WebSocket transport adds 21,808 bytes of assistive firmware
+flash and 72 bytes of static D/IRAM compared with the previous batch-only
+assistive build. Its recording buffer and roughly 9 KB response/session context
+are allocated temporarily in PSRAM only while Listen is active. The gesture/BLE
+binary remains byte-for-byte the same size because the streaming service is not
+linked into that profile.
 
 Static IRAM is effectively full in both builds: only one byte remains in the
 linker's fixed IRAM segment. Expanding the gesture vocabulary mainly grows the

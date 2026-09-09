@@ -14,11 +14,14 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_tls.h"
+#include "freertos/event_groups.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/md.h"
 #include "mbedtls/sha256.h"
+#include "mbedtls/ssl.h"
 #include "services_audio.h"
 #include "services_lcd.h"
 #include "services_wifi.h"
@@ -37,6 +40,8 @@ static constexpr size_t STEREO_READ_BYTES = 2048;
 // cap applies. This context is allocated from PSRAM during upload.
 static constexpr size_t RESPONSE_BYTES = 8192;
 static constexpr size_t MIN_PCM_BYTES = 8000;
+static constexpr unsigned SPEECH_HTTP_ATTEMPTS = 2;
+static constexpr uint32_t SPEECH_RETRY_DELAY_MS = 1200;
 
 enum class SpeechCommand : uint8_t {
     Start,
@@ -48,6 +53,11 @@ typedef struct {
     char body[RESPONSE_BYTES];
     size_t length;
     bool overflow;
+    bool connected;
+    bool headers_sent;
+    esp_err_t tls_error;
+    int mbedtls_error;
+    int tls_flags;
 } SpeechHttpContext;
 
 static SpeechServiceConfig s_cfg = {};
@@ -59,6 +69,17 @@ static SemaphoreHandle_t s_mutex = nullptr;
 static bool s_busy = false;
 static bool s_recording = false;
 static volatile bool s_cancel_requested = false;
+
+static void log_startup_heap(const char *stage)
+{
+    ESP_LOGI(TAG,
+             "%s: internal_free=%u internal_largest=%u psram_free=%u psram_largest=%u",
+             stage,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+}
 
 static void post_event(ChatUiEventType type,
                        ChatUiState state,
@@ -150,9 +171,66 @@ static bool hmac_hex(const char *secret, const char *message, char out[65])
     return true;
 }
 
+static bool make_authorization(const char *method,
+                               const char *path,
+                               const uint8_t *body,
+                               size_t body_length,
+                               char request_id[37],
+                               char authorization[192])
+{
+    if (request_id[0] == '\0') {
+        make_uuid(request_id);
+    }
+    const uint8_t empty = 0;
+    char body_hash[65] = {};
+    sha256_hex(body != nullptr ? body : &empty, body_length, body_hash);
+    const time_t now = time(nullptr);
+    char timestamp[24] = {};
+    snprintf(timestamp, sizeof(timestamp), "%lld", static_cast<long long>(now));
+    char nonce[33] = {};
+    random_hex(nonce, 16);
+    char canonical[320] = {};
+    snprintf(canonical,
+             sizeof(canonical),
+             "%s\n%s\n%s\n%s\n%s",
+             method,
+             path,
+             timestamp,
+             nonce,
+             body_hash);
+    const char *secret = s_configured_secret[0] != '\0'
+                             ? s_configured_secret
+                             : wifi_service_device_secret();
+    char signature[65] = {};
+    if (secret == nullptr || secret[0] == '\0' ||
+        !hmac_hex(secret, canonical, signature)) {
+        return false;
+    }
+    snprintf(authorization,
+             192,
+             "AURA-HMAC %s:%s:%s:%s",
+             wifi_service_device_id(),
+             timestamp,
+             nonce,
+             signature);
+    return true;
+}
+
 static esp_err_t http_event_handler(esp_http_client_event_t *event)
 {
     auto *context = static_cast<SpeechHttpContext *>(event->user_data);
+    if (context != nullptr) {
+        if (event->event_id == HTTP_EVENT_ON_CONNECTED) {
+            context->connected = true;
+        } else if (event->event_id == HTTP_EVENT_HEADERS_SENT) {
+            context->headers_sent = true;
+        } else if (event->event_id == HTTP_EVENT_DISCONNECTED && event->data != nullptr) {
+            context->tls_error = esp_tls_get_and_clear_last_error(
+                static_cast<esp_tls_error_handle_t>(event->data),
+                &context->mbedtls_error,
+                &context->tls_flags);
+        }
+    }
     if (s_cancel_requested) {
         return ESP_FAIL;
     }
@@ -172,6 +250,32 @@ static esp_err_t http_event_handler(esp_http_client_event_t *event)
         context->overflow = true;
     }
     return ESP_OK;
+}
+
+static bool speech_http_status_is_retriable(int status)
+{
+    return status == 408 || status == 425 || status == 429 || status >= 500;
+}
+
+static void post_final_transport_error(esp_err_t result,
+                                       const SpeechHttpContext &context)
+{
+    if (s_cancel_requested) {
+        return;
+    }
+    if (result == ESP_ERR_TIMEOUT) {
+        post_event(CHAT_UI_EVENT_ERROR,
+                   CHAT_UI_ERROR,
+                   "Speech service timed out. Please try again.");
+    } else if (context.mbedtls_error == MBEDTLS_ERR_SSL_CONN_EOF) {
+        post_event(CHAT_UI_EVENT_ERROR,
+                   CHAT_UI_ERROR,
+                   "Speech server closed the connection. Please try again.");
+    } else {
+        post_event(CHAT_UI_EVENT_ERROR,
+                   CHAT_UI_ERROR,
+                   "Speech network connection failed. Please try again.");
+    }
 }
 
 static bool process_response(const SpeechHttpContext &context)
@@ -253,50 +357,12 @@ static bool upload_audio(const uint8_t *pcm, size_t pcm_bytes)
                    "Connect Wi-Fi, then try Listen again");
         return false;
     }
-    for (int i = 0; i < 50 && !wifi_service_time_is_synced(); ++i) {
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    if (!wifi_service_time_is_synced()) {
+    if (!wifi_service_wait_time_synced(pdMS_TO_TICKS(20000))) {
         post_event(CHAT_UI_EVENT_ERROR,
                    CHAT_UI_ERROR,
                    "Clock sync failed. Check internet access");
         return false;
     }
-
-    char request_id[37] = {};
-    make_uuid(request_id);
-    char body_hash[65] = {};
-    sha256_hex(pcm, pcm_bytes, body_hash);
-    const time_t now = time(nullptr);
-    char timestamp[24] = {};
-    snprintf(timestamp, sizeof(timestamp), "%lld", static_cast<long long>(now));
-    char nonce[33] = {};
-    random_hex(nonce, 16);
-    char canonical[256] = {};
-    snprintf(canonical,
-             sizeof(canonical),
-             "POST\n%s\n%s\n%s\n%s",
-             SPEECH_PATH,
-             timestamp,
-             nonce,
-             body_hash);
-    const char *secret = s_configured_secret[0] != '\0'
-                             ? s_configured_secret
-                             : wifi_service_device_secret();
-    char signature[65] = {};
-    if (secret == nullptr || secret[0] == '\0' ||
-        !hmac_hex(secret, canonical, signature)) {
-        post_event(CHAT_UI_EVENT_ERROR, CHAT_UI_ERROR, "Device authentication unavailable");
-        return false;
-    }
-    char authorization[192] = {};
-    snprintf(authorization,
-             sizeof(authorization),
-             "AURA-HMAC %s:%s:%s:%s",
-             wifi_service_device_id(),
-             timestamp,
-             nonce,
-             signature);
 
     auto *context = static_cast<SpeechHttpContext *>(
         heap_caps_calloc(1, sizeof(SpeechHttpContext), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -309,57 +375,117 @@ static bool upload_audio(const uint8_t *pcm, size_t pcm_bytes)
         return false;
     }
 
-    esp_http_client_config_t config = {};
-    config.url = s_backend_url;
-    config.method = HTTP_METHOD_POST;
-    config.timeout_ms = s_cfg.request_timeout_ms;
-    config.event_handler = http_event_handler;
-    config.user_data = context;
-    config.crt_bundle_attach = esp_crt_bundle_attach;
-    config.keep_alive_enable = true;
-    ESP_LOGI(TAG,
-             "HTTPS heap before init: internal_free=%u internal_largest=%u psram_free=%u psram_largest=%u",
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (client == nullptr) {
-        heap_caps_free(context);
-        post_event(CHAT_UI_EVENT_ERROR, CHAT_UI_ERROR, "Could not create speech request");
-        return false;
-    }
+    char request_id[37] = {};
     char sample_rate[16] = {};
     snprintf(sample_rate, sizeof(sample_rate), "%u", (unsigned)s_cfg.sample_rate);
-    esp_http_client_set_header(client, "Content-Type", "application/octet-stream");
-    esp_http_client_set_header(client, "Accept", "application/json");
-    esp_http_client_set_header(client, "Authorization", authorization);
-    esp_http_client_set_header(client, "X-Request-ID", request_id);
-    esp_http_client_set_header(client, "X-Audio-Format", "pcm-s16le");
-    esp_http_client_set_header(client, "X-Sample-Rate", sample_rate);
-    esp_http_client_set_header(client, "X-Animation-Pack", "core-en-v1");
-    esp_http_client_set_post_field(
-        client, reinterpret_cast<const char *>(pcm), static_cast<int>(pcm_bytes));
+    bool success = false;
+    for (unsigned attempt = 1; attempt <= SPEECH_HTTP_ATTEMPTS; ++attempt) {
+        memset(context, 0, sizeof(*context));
+        char authorization[192] = {};
+        if (!make_authorization("POST",
+                                SPEECH_PATH,
+                                pcm,
+                                pcm_bytes,
+                                request_id,
+                                authorization)) {
+            post_event(CHAT_UI_EVENT_ERROR, CHAT_UI_ERROR, "Device authentication unavailable");
+            break;
+        }
 
-    post_event(CHAT_UI_EVENT_STATE, CHAT_UI_TRANSCRIBING, "Recognizing speech...");
-    const int64_t started_us = esp_timer_get_time();
-    const esp_err_t result = esp_http_client_perform(client);
-    const int status = esp_http_client_get_status_code(client);
-    const bool transport_ok = result == ESP_OK && status >= 200 && status < 300;
-    bool parsed = false;
-    if (result == ESP_OK) {
-        parsed = process_response(*context);
-    } else if (!s_cancel_requested) {
-        post_event(CHAT_UI_EVENT_ERROR, CHAT_UI_ERROR, "Speech request failed");
+        esp_http_client_config_t config = {};
+        config.url = s_backend_url;
+        config.method = HTTP_METHOD_POST;
+        config.timeout_ms = s_cfg.request_timeout_ms;
+        config.event_handler = http_event_handler;
+        config.user_data = context;
+        config.crt_bundle_attach = esp_crt_bundle_attach;
+        config.keep_alive_enable = false;
+        ESP_LOGI(TAG,
+                 "Speech HTTPS attempt %u/%u: bytes=%u timeout=%ums internal_free=%u "
+                 "internal_largest=%u psram_free=%u psram_largest=%u",
+                 attempt,
+                 SPEECH_HTTP_ATTEMPTS,
+                 (unsigned)pcm_bytes,
+                 (unsigned)s_cfg.request_timeout_ms,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        esp_http_client_handle_t client = esp_http_client_init(&config);
+        if (client == nullptr) {
+            ESP_LOGE(TAG, "Could not create speech HTTP client on attempt %u", attempt);
+            if (attempt == SPEECH_HTTP_ATTEMPTS) {
+                post_event(CHAT_UI_EVENT_ERROR,
+                           CHAT_UI_ERROR,
+                           "Could not create speech request. Restart device.");
+            }
+        } else {
+            esp_http_client_set_header(client, "Content-Type", "application/octet-stream");
+            esp_http_client_set_header(client, "Accept", "application/json");
+            esp_http_client_set_header(client, "Authorization", authorization);
+            esp_http_client_set_header(client, "X-Request-ID", request_id);
+            esp_http_client_set_header(client, "X-Audio-Format", "pcm-s16le");
+            esp_http_client_set_header(client, "X-Sample-Rate", sample_rate);
+            esp_http_client_set_header(client, "X-Animation-Pack", "sd-jpeg-en-v1");
+            esp_http_client_set_post_field(
+                client, reinterpret_cast<const char *>(pcm), static_cast<int>(pcm_bytes));
+
+            post_event(CHAT_UI_EVENT_STATE,
+                       CHAT_UI_TRANSCRIBING,
+                       attempt == 1 ? "Recognizing speech..." : "Retrying speech service...");
+            const int64_t started_us = esp_timer_get_time();
+            const esp_err_t result = esp_http_client_perform(client);
+            const int status = esp_http_client_get_status_code(client);
+            const int64_t elapsed_ms = (esp_timer_get_time() - started_us) / 1000;
+            esp_http_client_cleanup(client);
+            ESP_LOGI(TAG,
+                     "Speech HTTPS attempt %u: result=%s (0x%x) status=%d elapsed=%lldms "
+                     "connected=%d headers_sent=%d tls_esp=0x%x mbedtls=-0x%x flags=0x%x",
+                     attempt,
+                     esp_err_to_name(result),
+                     (unsigned)result,
+                     status,
+                     static_cast<long long>(elapsed_ms),
+                     (int)context->connected,
+                     (int)context->headers_sent,
+                     (unsigned)context->tls_error,
+                     (unsigned)(context->mbedtls_error < 0
+                                    ? -context->mbedtls_error
+                                    : context->mbedtls_error),
+                     (unsigned)context->tls_flags);
+
+            if (result == ESP_OK && status >= 200 && status < 300) {
+                success = process_response(*context);
+                break;
+            }
+
+            const bool retriable = result != ESP_OK || speech_http_status_is_retriable(status);
+            if (!retriable || attempt == SPEECH_HTTP_ATTEMPTS || s_cancel_requested) {
+                if (result == ESP_OK) {
+                    (void)process_response(*context);
+                } else {
+                    post_final_transport_error(result, *context);
+                }
+                break;
+            }
+        }
+
+        if (attempt < SPEECH_HTTP_ATTEMPTS && !s_cancel_requested) {
+            post_event(CHAT_UI_EVENT_STATE,
+                       CHAT_UI_UPLOADING,
+                       "Connection interrupted. Retrying...");
+            vTaskDelay(pdMS_TO_TICKS(SPEECH_RETRY_DELAY_MS));
+            if (!wifi_service_wait_connected(pdMS_TO_TICKS(10000))) {
+                post_event(CHAT_UI_EVENT_ERROR,
+                           CHAT_UI_OFFLINE,
+                           "Wi-Fi disconnected during speech retry.");
+                break;
+            }
+        }
     }
-    ESP_LOGI(TAG,
-             "Speech upload: bytes=%u status=%d elapsed=%lldms",
-             (unsigned)pcm_bytes,
-             status,
-             static_cast<long long>((esp_timer_get_time() - started_us) / 1000));
-    esp_http_client_cleanup(client);
+
     heap_caps_free(context);
-    return transport_ok && parsed;
+    return success;
 }
 
 static bool command_pending(SpeechCommand *command)
@@ -384,9 +510,12 @@ static void capture_once()
     size_t pcm_bytes = 0;
     uint64_t capture_sum_squares = 0;
     size_t capture_sample_count = 0;
+    size_t capture_active_sample_count = 0;
     int32_t capture_peak = 0;
     int64_t last_level_us = 0;
     bool should_upload = true;
+    bool capture_failed = false;
+    unsigned consecutive_read_failures = 0;
 
     while (pcm_bytes < max_pcm_bytes) {
         SpeechCommand command = SpeechCommand::Start;
@@ -405,8 +534,18 @@ static void capture_once()
                                          sizeof(stereo),
                                          &bytes_read,
                                          pdMS_TO_TICKS(120))) {
+            if (++consecutive_read_failures >= 25) {
+                ESP_LOGE(TAG, "Microphone produced no PCM for 25 consecutive reads");
+                post_event(CHAT_UI_EVENT_ERROR,
+                           CHAT_UI_ERROR,
+                           "Microphone stopped responding. Restart device.");
+                capture_failed = true;
+                should_upload = false;
+                break;
+            }
             continue;
         }
+        consecutive_read_failures = 0;
         const size_t stereo_frames = bytes_read / (sizeof(int16_t) * 2U);
         const int16_t *input = reinterpret_cast<const int16_t *>(stereo);
         int16_t *output = reinterpret_cast<int16_t *>(pcm + pcm_bytes);
@@ -424,10 +563,12 @@ static void capture_once()
             capture_peak = std::max(capture_peak, std::max(left_abs, right_abs));
             const int32_t selected_32 = selected;
             capture_sum_squares += static_cast<uint64_t>(selected_32 * selected_32);
+            if (selected_32 >= 128 || selected_32 <= -128) {
+                ++capture_active_sample_count;
+            }
             ++capture_sample_count;
         }
         pcm_bytes += frames * sizeof(int16_t);
-
         const int64_t now_us = esp_timer_get_time();
         if (now_us - last_level_us >= 100000) {
             const uint8_t level = static_cast<uint8_t>(
@@ -444,16 +585,32 @@ static void capture_once()
     const double capture_rms = capture_sample_count > 0
                                    ? std::sqrt(static_cast<double>(capture_sum_squares) /
                                                capture_sample_count)
-                                   : 0.0;
+                                    : 0.0;
+    const double active_percent = capture_sample_count > 0
+                                      ? 100.0 * capture_active_sample_count /
+                                            capture_sample_count
+                                      : 0.0;
     ESP_LOGI(TAG,
-             "Microphone capture: bytes=%u duration=%ums peak=%ld rms=%.1f",
+             "Microphone capture: bytes=%u duration=%ums peak=%ld rms=%.1f active=%.1f%%",
              static_cast<unsigned>(pcm_bytes),
              static_cast<unsigned>(pcm_bytes * 1000U /
-                                   (s_cfg.sample_rate * sizeof(int16_t))),
+                                    (s_cfg.sample_rate * sizeof(int16_t))),
              static_cast<long>(capture_peak),
-             capture_rms);
+             capture_rms,
+             active_percent);
+    if (capture_peak >= 32700) {
+        ESP_LOGW(TAG, "Microphone capture clipped; move farther from the microphone");
+    }
 
-    if (should_upload && !s_cancel_requested && pcm_bytes >= MIN_PCM_BYTES) {
+    const bool speech_detected = capture_peak >= 256 && active_percent >= 1.0;
+    if (capture_failed) {
+        // The detailed capture error was already posted above.
+    } else if (should_upload && !s_cancel_requested && pcm_bytes >= MIN_PCM_BYTES &&
+               !speech_detected) {
+        post_event(CHAT_UI_EVENT_ERROR,
+                   CHAT_UI_ERROR,
+                   "No speech detected. Speak closer and try again.");
+    } else if (should_upload && !s_cancel_requested && pcm_bytes >= MIN_PCM_BYTES) {
         post_event(CHAT_UI_EVENT_STATE, CHAT_UI_UPLOADING, "Sending audio...");
         upload_audio(pcm, pcm_bytes);
     } else if (should_upload && !s_cancel_requested) {
@@ -493,8 +650,13 @@ bool speech_service_start(const SpeechServiceConfig *cfg)
         return true;
     }
     if (cfg == nullptr || !backend_url_is_valid(cfg->backend_url)) {
+        ESP_LOGE(TAG,
+                 "Speech service configuration invalid: cfg=%p backend_url=%s",
+                 (const void *)cfg,
+                 cfg != nullptr && cfg->backend_url != nullptr ? cfg->backend_url : "<null>");
         return false;
     }
+    log_startup_heap("Speech startup before allocations");
     s_cfg = *cfg;
     s_cfg.sample_rate = cfg->sample_rate > 0 ? cfg->sample_rate : DEFAULT_SAMPLE_RATE;
     s_cfg.max_recording_ms = cfg->max_recording_ms > 0
@@ -513,24 +675,48 @@ bool speech_service_start(const SpeechServiceConfig *cfg)
     s_command_queue = xQueueCreate(4, sizeof(SpeechCommand));
     s_mutex = xSemaphoreCreateMutex();
     if (s_command_queue == nullptr || s_mutex == nullptr) {
+        ESP_LOGE(TAG,
+                 "Speech startup queue/mutex allocation failed: queue=%p mutex=%p",
+                 (void *)s_command_queue,
+                 (void *)s_mutex);
+        if (s_command_queue != nullptr) {
+            vQueueDelete(s_command_queue);
+            s_command_queue = nullptr;
+        }
+        if (s_mutex != nullptr) {
+            vSemaphoreDelete(s_mutex);
+            s_mutex = nullptr;
+        }
+        log_startup_heap("Speech startup after queue/mutex failure");
         return false;
     }
+    log_startup_heap("Speech startup after queue/mutex");
     if (xTaskCreate(speech_task,
                     "aura_speech",
                     s_cfg.task_stack_bytes,
                     nullptr,
                     s_cfg.task_priority,
                     &s_task) != pdPASS) {
+        ESP_LOGE(TAG,
+                 "Speech task allocation failed: stack=%u priority=%u",
+                 (unsigned)s_cfg.task_stack_bytes,
+                 (unsigned)s_cfg.task_priority);
         s_task = nullptr;
+        vQueueDelete(s_command_queue);
+        vSemaphoreDelete(s_mutex);
+        s_command_queue = nullptr;
+        s_mutex = nullptr;
+        log_startup_heap("Speech startup after task failure");
         return false;
     }
+    log_startup_heap("Speech startup ready");
     return true;
 }
 
-bool speech_service_begin_recording(void)
+SpeechRecordingResult speech_service_begin_recording(void)
 {
     if (s_mutex == nullptr || s_command_queue == nullptr) {
-        return false;
+        return SPEECH_RECORDING_UNAVAILABLE;
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     const bool can_start = !s_busy;
@@ -541,7 +727,7 @@ bool speech_service_begin_recording(void)
     }
     xSemaphoreGive(s_mutex);
     if (!can_start) {
-        return false;
+        return SPEECH_RECORDING_BUSY;
     }
     const SpeechCommand command = SpeechCommand::Start;
     if (xQueueSend(s_command_queue, &command, 0) != pdTRUE) {
@@ -549,9 +735,9 @@ bool speech_service_begin_recording(void)
         s_busy = false;
         s_recording = false;
         xSemaphoreGive(s_mutex);
-        return false;
+        return SPEECH_RECORDING_QUEUE_FULL;
     }
-    return true;
+    return SPEECH_RECORDING_STARTED;
 }
 
 bool speech_service_finish_recording(void)
@@ -570,6 +756,11 @@ void speech_service_cancel(void)
         const SpeechCommand command = SpeechCommand::Cancel;
         xQueueSend(s_command_queue, &command, 0);
     }
+}
+
+bool speech_service_is_available(void)
+{
+    return s_task != nullptr && s_mutex != nullptr && s_command_queue != nullptr;
 }
 
 bool speech_service_is_recording(void)

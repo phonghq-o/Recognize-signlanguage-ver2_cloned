@@ -32,6 +32,7 @@
 #include "resource_app.h"
 #elif CONFIG_AURA_PROFILE_ASSISTIVE_CORE
 #include "ai_app.h"
+#include "sign_animation_player.h"
 #endif
 
 static const char *TAG = "example";
@@ -106,10 +107,12 @@ static void style_status_label(lv_obj_t *label)
 esp_lcd_touch_handle_t tp = NULL;
 #endif
 
-// Smaller DMA strips leave enough contiguous internal RAM for the Wi-Fi
-// driver. Resolution and LVGL layout are unchanged; only flush granularity is
-// reduced from 112 to 56 display rows.
+// Wi-Fi needs internal RAM for dynamic packet buffers, not just driver init.
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
+#define EXAMPLE_LVGL_BUF_HEIGHT 16
+#else
 #define EXAMPLE_LVGL_BUF_HEIGHT (EXAMPLE_LCD_V_RES / 8)
+#endif
 #define EXAMPLE_LVGL_TICK_PERIOD_MS 2
 #define EXAMPLE_LVGL_TASK_MAX_DELAY_MS 500
 #define EXAMPLE_LVGL_TASK_MIN_DELAY_MS 1
@@ -168,6 +171,24 @@ static void example_lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_
 
     esp_lcd_panel_draw_bitmap(panel_handle, offsetx1, offsety1, offsetx2 + 1, offsety2 + 1, color_map);
 }
+
+static void example_lvgl_wait_cb(lv_disp_drv_t *drv)
+{
+    (void)drv;
+    /* LVGL 8 busy-waits when no wait callback is installed. Yield while the
+     * SH8601 DMA transaction is pending so inference/audio can run. */
+    vTaskDelay(1);
+}
+
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
+static void animation_refresh_complete(lv_disp_drv_t *drv, uint32_t time, uint32_t pixels)
+{
+    (void)drv;
+    (void)time;
+    (void)pixels;
+    sign_animation_player_refresh_complete();
+}
+#endif
 
 static void example_lvgl_update_cb(lv_disp_drv_t *drv)
 {
@@ -390,10 +411,10 @@ void lcd_service_set_time(uint8_t hour, uint8_t minute, uint8_t second)
     example_lvgl_unlock();
 }
 
-void lcd_service_set_flex_values(const float *values, size_t count)
+void lcd_service_set_flex_values(const uint16_t *raw_values, const float *normalized_values, size_t count)
 {
 #if CONFIG_AURA_PROFILE_GESTURE_BLE
-    if (lvgl_mux == NULL || values == NULL || count < 5) {
+    if (lvgl_mux == NULL || raw_values == NULL || normalized_values == NULL || count < 5) {
         return;
     }
 
@@ -401,11 +422,12 @@ void lcd_service_set_flex_values(const float *values, size_t count)
         return;
     }
 
-    log_app_set_flex_values(values, count);
+    log_app_set_flex_values(raw_values, normalized_values, count);
 
     example_lvgl_unlock();
 #else
-    (void)values;
+    (void)raw_values;
+    (void)normalized_values;
     (void)count;
 #endif
 }
@@ -647,6 +669,8 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
         return false;
     }
 
+    /* A second internal DMA buffer lets LVGL render the next dirty region
+     * while the previous region is still being transferred by QSPI DMA. */
     lv_color_t *buf2 = heap_caps_malloc(draw_buf_bytes, MALLOC_CAP_DMA);
     if (buf2 == NULL) {
         ESP_LOGW(TAG, "LVGL buf2 allocation failed (%u bytes), fallback to single buffer mode", (unsigned int)draw_buf_bytes);
@@ -659,6 +683,10 @@ bool lcd_service_start(const LcdServiceConfig *cfg)
     disp_drv.hor_res = EXAMPLE_LCD_H_RES;
     disp_drv.ver_res = EXAMPLE_LCD_V_RES;
     disp_drv.flush_cb = example_lvgl_flush_cb;
+    disp_drv.wait_cb = example_lvgl_wait_cb;
+#if CONFIG_AURA_PROFILE_ASSISTIVE_CORE
+    disp_drv.monitor_cb = animation_refresh_complete;
+#endif
     disp_drv.rounder_cb = example_lvgl_rounder_cb;
     disp_drv.drv_update_cb = example_lvgl_update_cb;
     disp_drv.draw_buf = &disp_buf;

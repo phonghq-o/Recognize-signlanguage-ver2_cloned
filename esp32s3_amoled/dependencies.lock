@@ -91,6 +91,25 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.1.0~1
+  espressif/esp_new_jpeg:
+    component_hash: e1e7e6991193c41ed6c9fc386702aa7821433319e7aa9c3147cd3236310cd69c
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32c2
+    - esp32c3
+    - esp32c5
+    - esp32c6
+    - esp32c61
+    - esp32h4
+    version: 1.0.2
   idf:
     source:
       type: idf
@@ -108,8 +127,9 @@ direct_dependencies:
 - espressif/esp_io_expander_tca9554
 - espressif/esp_lcd_sh8601
 - espressif/esp_lcd_touch_ft5x06
+- espressif/esp_new_jpeg
 - idf
 - lvgl/lvgl
-manifest_hash: 78864aa4cba1fead464ecb19f12ff1a93817ae358407925052b1c226502769eb
+manifest_hash: 1dd12596b3d8f75a03f4e86da6a4c9b5ff0d6469b0e5912b33b295f3b3671aab
 target: esp32s3
 version: 2.0.0

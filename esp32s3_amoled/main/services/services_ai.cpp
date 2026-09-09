@@ -266,10 +266,15 @@ static bool run_inference_once()
     }
     ESP_LOGD(TAG, "predicted_label=%d max_val=%.4f", predicted_label, max_val);
     check_gyro_motion();
+    const bool moving = is_gyro_moving();
+    if (!moving || max_val < s_cfg.confidence_threshold) {
+        predicted_label = 0;
+    }
+
     AiPrediction prediction = {
         .label_id = static_cast<uint8_t>(predicted_label),
         .confidence = max_val,
-        .reason = AI_RESULT_VALID,
+        .reason = (predicted_label == 0) ? AI_RESULT_NEUTRAL : AI_RESULT_VALID,
         .timestamp_ms = esp_timer_get_time() / 1000,
     };
     if (max_val < s_cfg.confidence_threshold) {
@@ -319,11 +324,14 @@ static bool run_inference_once()
                  infer_us);
     }
 #else
-    if (s_inference_count % 1 == 0 || s_cfg.log_each_sample) {
+    if (s_cfg.log_each_sample || prediction.reason == AI_RESULT_VALID) {
         ESP_LOGI(TAG,
-                 "run=%d predicted=%d infer=%" PRId64 "us",
+                 "run=%d pred=%d (%s) conf=%.3f reason=%d infer=%" PRId64 "us",
                  s_inference_count,
                  predicted_label,
+                 ai_service_label_name(predicted_label),
+                 max_val,
+                 (int)prediction.reason,
                  infer_us);
     }
 #endif

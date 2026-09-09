@@ -122,8 +122,11 @@ bool audio_codec_driver_init(const AudioCodecConfig *cfg) {
 
     int initial_volume = cfg->voice_volume;
     int nvs_volume = 0;
-    if (load_volume_from_nvs(&nvs_volume)) {
+    if (load_volume_from_nvs(&nvs_volume) && nvs_volume > 0) {
         initial_volume = nvs_volume;
+    }
+    if (initial_volume < 70) {
+        initial_volume = 75;
     }
 
     if (es8311_voice_volume_set(es_handle, initial_volume, nullptr) != ESP_OK) {
@@ -232,10 +235,7 @@ bool audio_codec_driver_preload_pcm(const uint8_t *pcm_data, size_t pcm_size, si
     }
 
     size_t local_preloaded = 0;
-    if (i2s_channel_disable(s_tx_handle) != ESP_OK) {
-        ESP_LOGE(TAG, "i2s tx disable failed");
-        return false;
-    }
+    i2s_channel_disable(s_tx_handle);
 
     if (i2s_channel_preload_data(s_tx_handle, pcm_data, pcm_size, &local_preloaded) != ESP_OK || local_preloaded == 0) {
         ESP_LOGE(TAG, "i2s tx preload failed");

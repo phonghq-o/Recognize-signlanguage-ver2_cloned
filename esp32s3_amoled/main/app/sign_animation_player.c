@@ -2,248 +2,64 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 
+#include "sign_animation_pipeline.h"
 #include "services_sd_animation_assets.h"
 
-#define SIGN_QUEUE_CAPACITY 24
-#define SIGN_TIMER_PERIOD_MS 33
+#define SIGN_QUEUE_CAPACITY SIGN_ANIMATION_PIPELINE_MAX_CLIPS
+#define SIGN_TIMER_PERIOD_MS 5
 #define SIGN_STAGE_WIDTH 320
 #define SIGN_STAGE_HEIGHT 220
-
-typedef enum {
-    SIGN_ANIMATION_HELLO = 0,
-    SIGN_ANIMATION_YES,
-    SIGN_ANIMATION_NO,
-    SIGN_ANIMATION_HELP,
-    SIGN_ANIMATION_THANKS,
-    SIGN_ANIMATION_PLEASE,
-    SIGN_ANIMATION_SORRY,
-    SIGN_ANIMATION_STOP,
-    SIGN_ANIMATION_MORE,
-    SIGN_ANIMATION_ME,
-    SIGN_ANIMATION_YOU,
-    SIGN_ANIMATION_WANT,
-    SIGN_ANIMATION_NEED,
-    SIGN_ANIMATION_EAT,
-    SIGN_ANIMATION_COUNT
-} SignAnimationId;
-
-typedef enum {
-    HAND_OPEN = 0,
-    HAND_FIST,
-    HAND_PINCH,
-    HAND_FLAT,
-    HAND_INDEX,
-    HAND_THUMBS_UP
-} HandShape;
+#define SIGN_JPEG_RGB565_BYTES (SIGN_STAGE_WIDTH * SIGN_STAGE_HEIGHT * 2U)
+#define SIGN_INVALID_SLOT 0xFFU
+#define SIGN_FINAL_POSE_HOLD_US 700000ULL
 
 typedef struct {
-    int16_t left_elbow_x;
-    int16_t left_elbow_y;
-    int16_t left_hand_x;
-    int16_t left_hand_y;
-    int16_t right_elbow_x;
-    int16_t right_elbow_y;
-    int16_t right_hand_x;
-    int16_t right_hand_y;
-    HandShape left_shape;
-    HandShape right_shape;
-} AvatarPose;
-
-typedef struct {
-    AvatarPose pose;
-    uint16_t duration_ms;
-} SignKeyframe;
-
-typedef struct {
-    SignAnimationId id;
-    const char *word;
-    const SignKeyframe *frames;
-    size_t frame_count;
-} SignAnimation;
-
-typedef struct {
-    lv_obj_t *root;
-    lv_obj_t *palm;
-    lv_obj_t *thumb;
-    lv_obj_t *fingers[3];
-} AvatarHand;
+    /* SignQueueEntry holds verified SignAvatars SMPL-X 3D JPEG assets only. */
+    char jpeg_name[SD_JPEG_CLIP_NAME_MAX];
+    char display_word[SD_JPEG_WORD_MAX];
+} SignQueueEntry;
 
 #define ARRAY_SIZE(values) (sizeof(values) / sizeof((values)[0]))
-#define POSE(lex, ley, lhx, lhy, rex, rey, rhx, rhy, ls, rs) \
-    { (lex), (ley), (lhx), (lhy), (rex), (rey), (rhx), (rhy), (ls), (rs) }
-#define FRAME(ms, lex, ley, lhx, lhy, rex, rey, rhx, rhy, ls, rs) \
-    { POSE((lex), (ley), (lhx), (lhy), (rex), (rey), (rhx), (rhy), (ls), (rs)), (ms) }
 
 static const char *TAG = "SIGN_ANIM";
 
-static const AvatarPose NEUTRAL_POSE =
-    POSE(126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN);
 
-/*
- * ASL-alpha reference motions. They are a deliberately compact 2D rendition
- * of the listed concepts, built from public instructional references. A fluent
- * ASL signer must review the handshape, orientation, movement, and non-manual
- * markers before this pack is described as an accessibility interpreter.
- */
-static const SignKeyframe HELLO_FRAMES[] = {
-    FRAME(240, 126, 142, 132, 184, 194, 116, 198, 76, HAND_OPEN, HAND_OPEN),
-    FRAME(280, 126, 142, 132, 184, 212, 96, 236, 76, HAND_OPEN, HAND_OPEN),
-    FRAME(280, 126, 142, 132, 184, 204, 90, 256, 84, HAND_OPEN, HAND_OPEN),
-    FRAME(240, 126, 142, 132, 184, 212, 96, 236, 76, HAND_OPEN, HAND_OPEN),
-    FRAME(300, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
 
-static const SignKeyframe YES_FRAMES[] = {
-    FRAME(250, 126, 142, 132, 184, 212, 126, 232, 100, HAND_OPEN, HAND_FIST),
-    FRAME(220, 126, 142, 132, 184, 212, 112, 232, 76, HAND_OPEN, HAND_FIST),
-    FRAME(220, 126, 142, 132, 184, 212, 132, 232, 112, HAND_OPEN, HAND_FIST),
-    FRAME(220, 126, 142, 132, 184, 212, 112, 232, 76, HAND_OPEN, HAND_FIST),
-    FRAME(220, 126, 142, 132, 184, 212, 132, 232, 112, HAND_OPEN, HAND_FIST),
-    FRAME(300, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe NO_FRAMES[] = {
-    FRAME(220, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_OPEN),
-    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_PINCH),
-    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_OPEN),
-    FRAME(180, 126, 142, 132, 184, 206, 114, 220, 92, HAND_OPEN, HAND_PINCH),
-    FRAME(300, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe HELP_FRAMES[] = {
-    FRAME(260, 144, 150, 164, 160, 182, 142, 168, 144, HAND_FLAT, HAND_THUMBS_UP),
-    FRAME(420, 142, 128, 164, 132, 184, 118, 170, 110, HAND_FLAT, HAND_THUMBS_UP),
-    FRAME(280, 144, 150, 164, 160, 182, 142, 168, 144, HAND_FLAT, HAND_THUMBS_UP),
-    FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe THANKS_FRAMES[] = {
-    FRAME(300, 126, 142, 132, 184, 202, 106, 188, 72, HAND_OPEN, HAND_FLAT),
-    FRAME(430, 126, 142, 132, 184, 226, 128, 260, 116, HAND_OPEN, HAND_FLAT),
-    FRAME(300, 126, 142, 132, 184, 202, 106, 188, 72, HAND_OPEN, HAND_FLAT),
-    FRAME(430, 126, 142, 132, 184, 226, 128, 260, 116, HAND_OPEN, HAND_FLAT),
-    FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe PLEASE_FRAMES[] = {
-    FRAME(240, 126, 142, 132, 184, 190, 138, 188, 142, HAND_OPEN, HAND_FLAT),
-    FRAME(200, 126, 142, 132, 184, 202, 132, 208, 148, HAND_OPEN, HAND_FLAT),
-    FRAME(200, 126, 142, 132, 184, 202, 148, 198, 160, HAND_OPEN, HAND_FLAT),
-    FRAME(200, 126, 142, 132, 184, 186, 154, 178, 154, HAND_OPEN, HAND_FLAT),
-    FRAME(200, 126, 142, 132, 184, 178, 140, 184, 138, HAND_OPEN, HAND_FLAT),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe SORRY_FRAMES[] = {
-    FRAME(240, 126, 142, 132, 184, 188, 140, 188, 142, HAND_OPEN, HAND_FIST),
-    FRAME(200, 126, 142, 132, 184, 202, 134, 206, 148, HAND_OPEN, HAND_FIST),
-    FRAME(200, 126, 142, 132, 184, 202, 150, 196, 160, HAND_OPEN, HAND_FIST),
-    FRAME(200, 126, 142, 132, 184, 184, 154, 178, 150, HAND_OPEN, HAND_FIST),
-    FRAME(200, 126, 142, 132, 184, 178, 140, 184, 138, HAND_OPEN, HAND_FIST),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe STOP_FRAMES[] = {
-    FRAME(220, 116, 128, 142, 118, 202, 136, 218, 142, HAND_FLAT, HAND_FLAT),
-    FRAME(220, 116, 128, 142, 118, 186, 128, 170, 122, HAND_FLAT, HAND_FLAT),
-    FRAME(320, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe MORE_FRAMES[] = {
-    FRAME(220, 136, 144, 150, 154, 184, 144, 202, 154, HAND_PINCH, HAND_PINCH),
-    FRAME(260, 144, 142, 164, 150, 176, 142, 180, 150, HAND_PINCH, HAND_PINCH),
-    FRAME(260, 136, 144, 150, 154, 184, 144, 202, 154, HAND_PINCH, HAND_PINCH),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe ME_FRAMES[] = {
-    FRAME(220, 126, 142, 132, 184, 188, 140, 184, 144, HAND_OPEN, HAND_INDEX),
-    FRAME(340, 126, 142, 132, 184, 188, 140, 184, 144, HAND_OPEN, HAND_INDEX),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe YOU_FRAMES[] = {
-    FRAME(220, 126, 142, 132, 184, 194, 132, 204, 122, HAND_OPEN, HAND_INDEX),
-    FRAME(320, 126, 142, 132, 184, 222, 112, 264, 100, HAND_OPEN, HAND_INDEX),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe WANT_FRAMES[] = {
-    FRAME(240, 112, 130, 92, 128, 208, 130, 228, 128, HAND_OPEN, HAND_OPEN),
-    FRAME(320, 126, 142, 148, 154, 194, 142, 172, 154, HAND_OPEN, HAND_OPEN),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe NEED_FRAMES[] = {
-    FRAME(220, 116, 132, 102, 116, 204, 132, 218, 116, HAND_OPEN, HAND_OPEN),
-    FRAME(260, 128, 156, 138, 164, 192, 156, 182, 164, HAND_FIST, HAND_FIST),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignKeyframe EAT_FRAMES[] = {
-    FRAME(220, 126, 142, 132, 184, 214, 118, 224, 106, HAND_OPEN, HAND_PINCH),
-    FRAME(240, 126, 142, 132, 184, 196, 94, 190, 78, HAND_OPEN, HAND_PINCH),
-    FRAME(220, 126, 142, 132, 184, 214, 118, 224, 106, HAND_OPEN, HAND_PINCH),
-    FRAME(240, 126, 142, 132, 184, 196, 94, 190, 78, HAND_OPEN, HAND_PINCH),
-    FRAME(280, 126, 142, 132, 184, 194, 142, 188, 184, HAND_OPEN, HAND_OPEN),
-};
-
-static const SignAnimation ANIMATIONS[] = {
-    {SIGN_ANIMATION_HELLO, "HELLO", HELLO_FRAMES, ARRAY_SIZE(HELLO_FRAMES)},
-    {SIGN_ANIMATION_YES, "YES", YES_FRAMES, ARRAY_SIZE(YES_FRAMES)},
-    {SIGN_ANIMATION_NO, "NO", NO_FRAMES, ARRAY_SIZE(NO_FRAMES)},
-    {SIGN_ANIMATION_HELP, "HELP", HELP_FRAMES, ARRAY_SIZE(HELP_FRAMES)},
-    {SIGN_ANIMATION_THANKS, "THANKS", THANKS_FRAMES, ARRAY_SIZE(THANKS_FRAMES)},
-    {SIGN_ANIMATION_PLEASE, "PLEASE", PLEASE_FRAMES, ARRAY_SIZE(PLEASE_FRAMES)},
-    {SIGN_ANIMATION_SORRY, "SORRY", SORRY_FRAMES, ARRAY_SIZE(SORRY_FRAMES)},
-    {SIGN_ANIMATION_STOP, "STOP", STOP_FRAMES, ARRAY_SIZE(STOP_FRAMES)},
-    {SIGN_ANIMATION_MORE, "MORE", MORE_FRAMES, ARRAY_SIZE(MORE_FRAMES)},
-    {SIGN_ANIMATION_ME, "ME", ME_FRAMES, ARRAY_SIZE(ME_FRAMES)},
-    {SIGN_ANIMATION_YOU, "YOU", YOU_FRAMES, ARRAY_SIZE(YOU_FRAMES)},
-    {SIGN_ANIMATION_WANT, "WANT", WANT_FRAMES, ARRAY_SIZE(WANT_FRAMES)},
-    {SIGN_ANIMATION_NEED, "NEED", NEED_FRAMES, ARRAY_SIZE(NEED_FRAMES)},
-    {SIGN_ANIMATION_EAT, "EAT", EAT_FRAMES, ARRAY_SIZE(EAT_FRAMES)},
-};
 
 typedef struct {
-    const char *alias;
-    SignAnimationId id;
-} SignAlias;
+    const char *token;
+    const char *clip;
+} SdJpegAlias;
 
-static const SignAlias ALIASES[] = {
-    {"hello", SIGN_ANIMATION_HELLO},
-    {"hi", SIGN_ANIMATION_HELLO},
-    {"hey", SIGN_ANIMATION_HELLO},
-    {"yes", SIGN_ANIMATION_YES},
-    {"yeah", SIGN_ANIMATION_YES},
-    {"yep", SIGN_ANIMATION_YES},
-    {"ok", SIGN_ANIMATION_YES},
-    {"okay", SIGN_ANIMATION_YES},
-    {"no", SIGN_ANIMATION_NO},
-    {"nope", SIGN_ANIMATION_NO},
-    {"not", SIGN_ANIMATION_NO},
-    {"never", SIGN_ANIMATION_NO},
-    {"help", SIGN_ANIMATION_HELP},
-    {"assist", SIGN_ANIMATION_HELP},
-    {"assistance", SIGN_ANIMATION_HELP},
-    {"thank", SIGN_ANIMATION_THANKS},
-    {"thanks", SIGN_ANIMATION_THANKS},
-    {"thankful", SIGN_ANIMATION_THANKS},
-    {"please", SIGN_ANIMATION_PLEASE},
-    {"sorry", SIGN_ANIMATION_SORRY},
-    {"stop", SIGN_ANIMATION_STOP},
-    {"more", SIGN_ANIMATION_MORE},
-    {"i", SIGN_ANIMATION_ME},
-    {"me", SIGN_ANIMATION_ME},
-    {"you", SIGN_ANIMATION_YOU},
-    {"want", SIGN_ANIMATION_WANT},
-    {"need", SIGN_ANIMATION_NEED},
-    {"eat", SIGN_ANIMATION_EAT},
-    {"food", SIGN_ANIMATION_EAT},
+/* FAT 8.3 aliases for the verified SignAvatars/WLASL research pack. */
+static const SdJpegAlias JPEG_ALIASES[] = {
+    {"about", "ABOUT"},
+    {"after", "AFTER"},
+    {"again", "AGAIN"},
+    {"agree", "AGREE"},
+    {"airplane", "AIRPLANE"},
+    {"all", "ALL"},
+    {"allow", "ALLOW"},
+    {"almost", "ALMOST"},
+    {"alone", "ALONE"},
+    {"already", "ALREADY"},
+    {"always", "ALWAYS"},
+    {"amazing", "AMAZING"},
+    {"angry", "ANGRY"},
+    {"animal", "ANIMAL"},
+    {"another", "ANOTHER"},
+    {"answer", "ANSWER"},
+    {"apartment", "APT"},
+    {"apple", "APPLE"},
+    {"appointment", "APPT"},
+    {"arrive", "ARRIVE"},
+#include "generated_daily_animation_aliases.inc"
 };
 
 static lv_obj_t *s_overlay = NULL;
@@ -251,31 +67,39 @@ static lv_obj_t *s_word_label = NULL;
 static lv_obj_t *s_sequence_label = NULL;
 static lv_obj_t *s_progress_bar = NULL;
 static lv_obj_t *s_primary_label = NULL;
-static lv_obj_t *s_left_arm = NULL;
-static lv_obj_t *s_right_arm = NULL;
-static lv_point_t s_left_arm_points[3];
-static lv_point_t s_right_arm_points[3];
-static AvatarHand s_left_hand = {};
-static AvatarHand s_right_hand = {};
+static lv_obj_t *s_jpeg_image = NULL;
 static lv_timer_t *s_timer = NULL;
 
-static const SignAnimation *s_queue[SIGN_QUEUE_CAPACITY];
-static SignKeyframe s_sd_frames[SD_ANIMATION_MAX_FRAMES];
-/* The parsed asset is a stack object, so keep its display name in static
- * storage for the LVGL timer which continues after the load function exits. */
-static char s_sd_word[SD_ANIMATION_NAME_MAX] = "SD";
-static SignAnimation s_sd_animation = {
-    .id = SIGN_ANIMATION_COUNT,
-    .word = s_sd_word,
-    .frames = s_sd_frames,
-    .frame_count = 0,
-};
+static SignQueueEntry s_queue[SIGN_QUEUE_CAPACITY];
+static SdJpegAnimationManifest s_jpeg_manifest = {};
+static lv_img_dsc_t s_jpeg_descriptors[SIGN_ANIMATION_PIPELINE_RGB_SLOTS] = {};
+static bool s_jpeg_mode = false;
+static size_t s_jpeg_frame_index = 0;
+static uint32_t s_jpeg_total_read_ms = 0;
+static uint32_t s_jpeg_total_decode_ms = 0;
+static uint32_t s_jpeg_max_read_ms = 0;
+static uint32_t s_jpeg_max_decode_ms = 0;
+static uint32_t s_jpeg_frames_decoded = 0;
+static uint32_t s_jpeg_present_intervals = 0;
+static uint64_t s_jpeg_present_interval_us = 0;
+static uint32_t s_jpeg_max_present_interval_ms = 0;
+static uint64_t s_last_present_us = 0;
+static uint32_t s_jpeg_rebuffer_count = 0;
+static bool s_jpeg_rebuffer_logged = false;
 static size_t s_queue_count = 0;
 static size_t s_queue_index = 0;
-static size_t s_frame_index = 0;
-static AvatarPose s_from_pose;
-static AvatarPose s_to_pose;
-static uint32_t s_transition_started_at = 0;
+static uint64_t s_next_frame_deadline_us = 0;
+static uint8_t s_current_slot = SIGN_INVALID_SLOT;
+static SignAnimationPipelineFrame s_pending_frames[SIGN_ANIMATION_PIPELINE_RGB_SLOTS];
+static size_t s_pending_count = 0;
+static bool s_frame_rendered = false;
+static bool s_frame_draw_pending = false;
+static bool s_waiting_for_first_frame = false;
+static uint64_t s_clip_epoch_us = 0;
+static uint32_t s_playback_generation = 0;
+static SignAnimationPipelineError s_clip_errors[SIGN_QUEUE_CAPACITY];
+static size_t s_rendered_clip_count = 0;
+static size_t s_failed_clip_count = 0;
 static bool s_playing = false;
 static SignAnimationFinishedCallback s_finished_callback = NULL;
 static void *s_finished_user_data = NULL;
@@ -285,201 +109,263 @@ static lv_color_t color_hex(uint32_t hex)
     return lv_color_hex(hex);
 }
 
-static int16_t interpolate_i16(int16_t from, int16_t to, uint32_t amount_256)
+
+static const char *jpeg_clip_for_token(const char *token)
 {
-    return (int16_t)(from + (((int32_t)to - from) * (int32_t)amount_256) / 256);
+    if (token == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < ARRAY_SIZE(JPEG_ALIASES); ++i) {
+        if (strcmp(token, JPEG_ALIASES[i].token) == 0) {
+            return JPEG_ALIASES[i].clip;
+        }
+    }
+    return NULL;
 }
 
-static AvatarPose interpolate_pose(const AvatarPose *from,
-                                   const AvatarPose *to,
-                                   uint32_t amount_256)
+static bool ensure_pipeline(void)
 {
-    AvatarPose pose = *to;
-    pose.left_elbow_x = interpolate_i16(from->left_elbow_x, to->left_elbow_x, amount_256);
-    pose.left_elbow_y = interpolate_i16(from->left_elbow_y, to->left_elbow_y, amount_256);
-    pose.left_hand_x = interpolate_i16(from->left_hand_x, to->left_hand_x, amount_256);
-    pose.left_hand_y = interpolate_i16(from->left_hand_y, to->left_hand_y, amount_256);
-    pose.right_elbow_x = interpolate_i16(from->right_elbow_x, to->right_elbow_x, amount_256);
-    pose.right_elbow_y = interpolate_i16(from->right_elbow_y, to->right_elbow_y, amount_256);
-    pose.right_hand_x = interpolate_i16(from->right_hand_x, to->right_hand_x, amount_256);
-    pose.right_hand_y = interpolate_i16(from->right_hand_y, to->right_hand_y, amount_256);
-    return pose;
+    if (!sign_animation_pipeline_start()) {
+        return false;
+    }
+    for (uint8_t slot = 0;
+         slot < SIGN_ANIMATION_PIPELINE_RGB_SLOTS;
+         ++slot) {
+        memset(&s_jpeg_descriptors[slot], 0, sizeof(s_jpeg_descriptors[slot]));
+        s_jpeg_descriptors[slot].header.always_zero = 0;
+        s_jpeg_descriptors[slot].header.w = SIGN_STAGE_WIDTH;
+        s_jpeg_descriptors[slot].header.h = SIGN_STAGE_HEIGHT;
+        s_jpeg_descriptors[slot].header.cf = LV_IMG_CF_TRUE_COLOR;
+        s_jpeg_descriptors[slot].data_size = SIGN_JPEG_RGB565_BYTES;
+        s_jpeg_descriptors[slot].data = sign_animation_pipeline_frame_buffer(slot);
+    }
+    return true;
 }
 
-static void set_finger_visible(lv_obj_t *finger, bool visible)
+static void set_jpeg_visible(bool visible)
 {
+    if (!visible) {
+        s_jpeg_mode = false;
+    }
+    if (s_jpeg_image == NULL) {
+        return;
+    }
     if (visible) {
-        lv_obj_clear_flag(finger, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_jpeg_image, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_jpeg_image);
     } else {
-        lv_obj_add_flag(finger, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_jpeg_image, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
-static void set_hand_shape(AvatarHand *hand, HandShape shape)
+static uint64_t frame_pts_us(const SdJpegAnimationManifest *manifest,
+                             uint32_t logical_index)
 {
-    if (hand == NULL || hand->root == NULL) {
+    if (manifest == NULL || manifest->fps_num == 0 || manifest->fps_den == 0) {
+        return (uint64_t)logical_index *
+            (uint64_t)(manifest != NULL && manifest->frame_ms > 0
+                           ? manifest->frame_ms
+                           : 100) * 1000ULL;
+    }
+    return ((uint64_t)logical_index * 1000000ULL * manifest->fps_den) /
+           manifest->fps_num;
+}
+
+static void release_current_frame(void)
+{
+    static const lv_color_t blank_pixel = {0};
+    static const lv_img_dsc_t blank_image = {
+        .header = {.cf = LV_IMG_CF_TRUE_COLOR, .w = 1, .h = 1},
+        .data_size = sizeof(blank_pixel),
+        .data = (const uint8_t *)&blank_pixel,
+    };
+    if (s_current_slot != SIGN_INVALID_SLOT) {
+        /* Detach before the worker can overwrite the source storage. */
+        if (s_jpeg_image != NULL) {
+            lv_obj_add_flag(s_jpeg_image, LV_OBJ_FLAG_HIDDEN);
+            lv_img_set_src(s_jpeg_image, &blank_image);
+        }
+        lv_img_cache_invalidate_src(&s_jpeg_descriptors[s_current_slot]);
+        sign_animation_pipeline_release_frame(s_current_slot);
+        s_current_slot = SIGN_INVALID_SLOT;
+    }
+    s_frame_rendered = false;
+    s_frame_draw_pending = false;
+}
+
+static void release_pending_frame(void)
+{
+    for (size_t i = 0; i < s_pending_count; ++i) {
+        sign_animation_pipeline_release_frame(s_pending_frames[i].slot);
+    }
+    s_pending_count = 0;
+}
+
+static void cancel_clip_pipeline(void)
+{
+    ++s_playback_generation;
+    sign_animation_pipeline_cancel(s_playback_generation);
+    release_current_frame();
+    release_pending_frame();
+    sign_animation_pipeline_discard_ready();
+    memset(s_clip_errors, 0, sizeof(s_clip_errors));
+    s_waiting_for_first_frame = false;
+}
+
+static void cancel_pipeline_keep_current_frame(void)
+{
+    ++s_playback_generation;
+    sign_animation_pipeline_cancel(s_playback_generation);
+    release_pending_frame();
+    sign_animation_pipeline_discard_ready();
+    s_waiting_for_first_frame = false;
+}
+
+static void abort_playback_without_callback(void)
+{
+    cancel_clip_pipeline();
+    s_playing = false;
+    if (s_timer != NULL) {
+        lv_timer_del(s_timer);
+        s_timer = NULL;
+    }
+    if (s_overlay != NULL) {
+        set_jpeg_visible(false);
+        lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void mark_current_clip_failed(void)
+{
+    if (s_queue_index < s_queue_count) {
+        ++s_failed_clip_count;
+    }
+}
+
+static void set_frame_source(const SignAnimationPipelineFrame *frame)
+{
+    if (frame == NULL || frame->slot >= SIGN_ANIMATION_PIPELINE_RGB_SLOTS ||
+        s_jpeg_image == NULL) {
+        return;
+    }
+    const uint8_t old_slot = s_current_slot;
+    s_jpeg_descriptors[frame->slot].data =
+        sign_animation_pipeline_frame_buffer(frame->slot);
+    lv_img_cache_invalidate_src(&s_jpeg_descriptors[frame->slot]);
+    lv_img_set_src(s_jpeg_image, &s_jpeg_descriptors[frame->slot]);
+    lv_obj_invalidate(s_jpeg_image);
+    s_current_slot = frame->slot;
+    s_frame_rendered = false;
+    s_frame_draw_pending = false;
+    set_jpeg_visible(true);
+    if (old_slot != SIGN_INVALID_SLOT && old_slot != frame->slot) {
+        lv_img_cache_invalidate_src(&s_jpeg_descriptors[old_slot]);
+        sign_animation_pipeline_release_frame(old_slot);
+    }
+}
+
+static void frame_drawn_cb(lv_event_t *event)
+{
+    (void)event;
+    if (s_current_slot != SIGN_INVALID_SLOT && !s_frame_rendered) {
+        s_frame_draw_pending = true;
+    }
+}
+
+void sign_animation_player_refresh_complete(void)
+{
+    /* DRAW_POST occurs once per partial-render strip. Arm the hold only after
+     * LVGL's complete refresh, not after the first strip of the image. */
+    if (s_frame_draw_pending && s_current_slot != SIGN_INVALID_SLOT &&
+        s_jpeg_manifest.frame_count != 0) {
+        s_frame_draw_pending = false;
+        s_frame_rendered = true;
+        const uint64_t now_us = (uint64_t)esp_timer_get_time();
+        if (s_last_present_us != 0 && now_us > s_last_present_us) {
+            const uint64_t interval_us = now_us - s_last_present_us;
+            ++s_jpeg_present_intervals;
+            s_jpeg_present_interval_us += interval_us;
+            const uint64_t interval_ms = interval_us / 1000ULL;
+            if (interval_ms > s_jpeg_max_present_interval_ms) {
+                s_jpeg_max_present_interval_ms =
+                    interval_ms > UINT32_MAX ? UINT32_MAX : (uint32_t)interval_ms;
+            }
+        }
+        s_last_present_us = now_us;
+        if (s_clip_epoch_us == 0) {
+            s_clip_epoch_us = now_us;
+        }
+        const uint32_t total_frames =
+            (uint32_t)s_jpeg_manifest.frame_count * SIGN_ANIMATION_PIPELINE_PASSES;
+        const uint32_t next_logical_index = (uint32_t)s_jpeg_frame_index + 1U;
+        if (next_logical_index >= total_frames &&
+            s_queue_index + 1U >= s_queue_count) {
+            /* The final-pose hold starts when the final refresh completes. */
+            s_next_frame_deadline_us = now_us + SIGN_FINAL_POSE_HOLD_US;
+        } else {
+            s_next_frame_deadline_us = s_clip_epoch_us +
+                frame_pts_us(&s_jpeg_manifest, next_logical_index);
+        }
+    }
+}
+
+static void queue_text_token(const char *token, SignQueueEntry *queue, size_t *count)
+{
+    if (*count >= SIGN_QUEUE_CAPACITY) {
         return;
     }
 
-    lv_obj_set_size(hand->palm, shape == HAND_FLAT ? 22 : 20, shape == HAND_FLAT ? 14 : 20);
-    lv_obj_set_pos(hand->palm, shape == HAND_FLAT ? 4 : 5, shape == HAND_FLAT ? 18 : 14);
-    lv_obj_set_size(hand->thumb, 7, 15);
-    lv_obj_set_pos(hand->thumb, -1, 17);
-    set_finger_visible(hand->thumb, false);
-    for (size_t i = 0; i < ARRAY_SIZE(hand->fingers); ++i) {
-        set_finger_visible(hand->fingers[i], shape != HAND_FIST);
-        lv_obj_set_size(hand->fingers[i], 6, 18);
-        lv_obj_set_pos(hand->fingers[i], 5 + (int16_t)i * 7, i == 1 ? 0 : 2);
-    }
-
-    if (shape == HAND_FIST) {
-        return;
-    }
-    if (shape == HAND_THUMBS_UP) {
-        for (size_t i = 0; i < ARRAY_SIZE(hand->fingers); ++i) {
-            set_finger_visible(hand->fingers[i], false);
-        }
-        set_finger_visible(hand->thumb, true);
-        lv_obj_set_size(hand->thumb, 8, 19);
-        lv_obj_set_pos(hand->thumb, 12, -4);
-    } else if (shape == HAND_INDEX) {
-        set_finger_visible(hand->fingers[1], false);
-        set_finger_visible(hand->fingers[2], false);
-        lv_obj_set_size(hand->fingers[0], 7, 21);
-        lv_obj_set_pos(hand->fingers[0], 12, -1);
-    } else if (shape == HAND_PINCH) {
-        set_finger_visible(hand->fingers[2], false);
-        lv_obj_set_pos(hand->fingers[0], 9, 4);
-        lv_obj_set_pos(hand->fingers[1], 16, 7);
-    } else if (shape == HAND_FLAT) {
-        lv_obj_set_pos(hand->fingers[0], 5, 5);
-        lv_obj_set_pos(hand->fingers[1], 12, 3);
-        lv_obj_set_pos(hand->fingers[2], 19, 5);
-    } else {
-        lv_obj_set_pos(hand->fingers[0], 5, 2);
-        lv_obj_set_pos(hand->fingers[1], 12, 0);
-        lv_obj_set_pos(hand->fingers[2], 19, 2);
-    }
-}
-
-static void apply_pose(const AvatarPose *pose)
-{
-    if (pose == NULL || s_left_arm == NULL || s_right_arm == NULL) {
+    const char *jpeg_clip = jpeg_clip_for_token(token);
+    if (jpeg_clip == NULL) {
         return;
     }
 
-    /* Invalidate the previous line bounds before mutating the shared point
-     * arrays.  Otherwise a shrinking/moving line can leave stale pixels.
-     */
-    lv_obj_invalidate(s_left_arm);
-    lv_obj_invalidate(s_right_arm);
-    s_left_arm_points[0] = (lv_point_t){132, 112};
-    s_left_arm_points[1] = (lv_point_t){pose->left_elbow_x, pose->left_elbow_y};
-    s_left_arm_points[2] = (lv_point_t){pose->left_hand_x, pose->left_hand_y};
-    s_right_arm_points[0] = (lv_point_t){188, 112};
-    s_right_arm_points[1] = (lv_point_t){pose->right_elbow_x, pose->right_elbow_y};
-    s_right_arm_points[2] = (lv_point_t){pose->right_hand_x, pose->right_hand_y};
-    lv_line_set_points(s_left_arm, s_left_arm_points, ARRAY_SIZE(s_left_arm_points));
-    lv_line_set_points(s_right_arm, s_right_arm_points, ARRAY_SIZE(s_right_arm_points));
-
-    lv_obj_set_pos(s_left_hand.root, pose->left_hand_x - 15, pose->left_hand_y - 20);
-    lv_obj_set_pos(s_right_hand.root, pose->right_hand_x - 15, pose->right_hand_y - 20);
-    set_hand_shape(&s_left_hand, pose->left_shape);
-    set_hand_shape(&s_right_hand, pose->right_shape);
-}
-
-static AvatarHand create_hand(lv_obj_t *parent)
-{
-    AvatarHand hand = {};
-    hand.root = lv_obj_create(parent);
-    lv_obj_set_size(hand.root, 30, 40);
-    lv_obj_set_style_bg_opa(hand.root, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(hand.root, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(hand.root, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(hand.root, LV_OBJ_FLAG_SCROLLABLE);
-
-    hand.palm = lv_obj_create(hand.root);
-    lv_obj_set_size(hand.palm, 20, 20);
-    lv_obj_set_pos(hand.palm, 5, 14);
-    lv_obj_set_style_radius(hand.palm, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(hand.palm, color_hex(0xffc6a5), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(hand.palm, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(hand.palm, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(hand.palm, LV_OBJ_FLAG_SCROLLABLE);
-
-    hand.thumb = lv_obj_create(hand.root);
-    lv_obj_set_size(hand.thumb, 7, 15);
-    lv_obj_set_pos(hand.thumb, -1, 17);
-    lv_obj_set_style_radius(hand.thumb, 4, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(hand.thumb, color_hex(0xffc6a5), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(hand.thumb, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(hand.thumb, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(hand.thumb, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(hand.thumb, LV_OBJ_FLAG_HIDDEN);
-
-    for (size_t i = 0; i < ARRAY_SIZE(hand.fingers); ++i) {
-        hand.fingers[i] = lv_obj_create(hand.root);
-        lv_obj_set_size(hand.fingers[i], 6, 18);
-        lv_obj_set_pos(hand.fingers[i], 5 + (int16_t)i * 7, i == 1 ? 0 : 2);
-        lv_obj_set_style_radius(hand.fingers[i], 4, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(hand.fingers[i], color_hex(0xffc6a5), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(hand.fingers[i], LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(hand.fingers[i], 0, LV_PART_MAIN);
-        lv_obj_clear_flag(hand.fingers[i], LV_OBJ_FLAG_SCROLLABLE);
+    SignQueueEntry *entry = &queue[(*count)++];
+    memset(entry, 0, sizeof(*entry));
+    for (size_t i = 0; token[i] != '\0' &&
+                       i < sizeof(entry->display_word) - 1; ++i) {
+        entry->display_word[i] = token[i] == '_'
+                                     ? ' '
+                                     : (char)toupper((unsigned char)token[i]);
     }
-    return hand;
-}
-
-static const SignAnimation *animation_for_id(SignAnimationId id)
-{
-    for (size_t i = 0; i < ARRAY_SIZE(ANIMATIONS); ++i) {
-        if (ANIMATIONS[i].id == id) {
-            return &ANIMATIONS[i];
-        }
+    strlcpy(entry->jpeg_name, jpeg_clip, sizeof(entry->jpeg_name));
+    for (size_t i = 0; entry->jpeg_name[i] != '\0'; ++i) {
+        entry->jpeg_name[i] = (char)toupper((unsigned char)entry->jpeg_name[i]);
     }
-    return &ANIMATIONS[0];
 }
 
-static bool animation_for_token(const char *token, SignAnimationId *out_id)
+static size_t map_text_to_queue(const char *text, SignQueueEntry *queue)
 {
-    for (size_t i = 0; i < ARRAY_SIZE(ALIASES); ++i) {
-        if (strcmp(token, ALIASES[i].alias) == 0) {
-            *out_id = ALIASES[i].id;
-            return true;
-        }
-    }
-    return false;
-}
-
-static size_t map_text_to_queue(const char *text)
-{
-    s_queue_count = 0;
+    size_t count = 0;
     if (text == NULL) {
         return 0;
     }
 
-    char token[24] = {};
+    char token[SD_ANIMATION_NAME_MAX] = {};
     size_t token_length = 0;
+    bool token_too_long = false;
     for (const unsigned char *cursor = (const unsigned char *)text;; ++cursor) {
         const int value = *cursor;
-        if (isalnum(value)) {
+        if (isalnum(value) || value == '_') {
             if (token_length < sizeof(token) - 1) {
                 token[token_length++] = (char)tolower(value);
+            } else {
+                token_too_long = true;
             }
         } else if (token_length > 0) {
             token[token_length] = '\0';
-            SignAnimationId id;
-            if (animation_for_token(token, &id) && s_queue_count < SIGN_QUEUE_CAPACITY) {
-                s_queue[s_queue_count++] = animation_for_id(id);
+            if (!token_too_long) {
+                queue_text_token(token, queue, &count);
             }
             token_length = 0;
+            token_too_long = false;
             token[0] = '\0';
         }
-        if (value == '\0' || s_queue_count == SIGN_QUEUE_CAPACITY) {
+        if (value == '\0' || count == SIGN_QUEUE_CAPACITY) {
             break;
         }
     }
-    return s_queue_count;
+    return count;
 }
 
 static void update_sequence_label(void)
@@ -489,51 +375,118 @@ static void update_sequence_label(void)
     }
     char sequence[96] = {};
     for (size_t i = 0; i < s_queue_count; ++i) {
-        const SignAnimation *animation = s_queue[i];
+        const SignQueueEntry *entry = &s_queue[i];
+        const char *word = entry->display_word[0] != '\0'
+                               ? entry->display_word
+                               : entry->jpeg_name;
         if (i > 0) {
             strlcat(sequence, "  ", sizeof(sequence));
         }
-        strlcat(sequence, animation->word, sizeof(sequence));
+        strlcat(sequence, word, sizeof(sequence));
     }
     lv_label_set_text(s_sequence_label, sequence);
 }
 
+static void leave_jpeg_mode(void)
+{
+    if (s_jpeg_mode && s_jpeg_frames_decoded > 0) {
+        ESP_LOGI(TAG,
+                 "JPEG clip %s ended: %u frames, avg read=%u ms, max read=%u ms, "
+                 "avg decode=%u ms, max decode=%u ms, present avg=%u ms, present max=%u ms",
+                 s_jpeg_manifest.word,
+                 (unsigned)s_jpeg_frames_decoded,
+                 (unsigned)(s_jpeg_total_read_ms / s_jpeg_frames_decoded),
+                 (unsigned)s_jpeg_max_read_ms,
+                 (unsigned)(s_jpeg_total_decode_ms / s_jpeg_frames_decoded),
+                 (unsigned)s_jpeg_max_decode_ms,
+                 (unsigned)(s_jpeg_present_intervals == 0
+                                ? 0
+                                : s_jpeg_present_interval_us /
+                                      s_jpeg_present_intervals / 1000ULL),
+                 (unsigned)s_jpeg_max_present_interval_ms);
+        if (s_jpeg_rebuffer_count > 0) {
+            ESP_LOGW(TAG, "JPEG clip %s rebuffered %u time(s)",
+                     s_jpeg_manifest.word,
+                     (unsigned)s_jpeg_rebuffer_count);
+        }
+    }
+    s_jpeg_mode = false;
+}
+
 static void finish_playback(void)
 {
+    /* Stop production and release queued buffers, but retain the displayed
+     * slot so the last gesture remains visible until Close or Replay. */
+    cancel_pipeline_keep_current_frame();
     s_playing = false;
     if (s_timer != NULL) {
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
-    apply_pose(&NEUTRAL_POSE);
+    leave_jpeg_mode();
     lv_label_set_text(s_word_label, "Finished");
     lv_label_set_text(s_primary_label, "Replay");
     lv_bar_set_value(s_progress_bar, 100, LV_ANIM_ON);
-    ESP_LOGI(TAG, "Animation sequence complete (%u signs)", (unsigned)s_queue_count);
+    ESP_LOGI(TAG,
+             "Animation sequence complete (%u signs, rendered=%u, failed=%u)",
+             (unsigned)s_queue_count,
+             (unsigned)s_rendered_clip_count,
+             (unsigned)s_failed_clip_count);
     if (s_finished_callback != NULL) {
-        s_finished_callback(s_finished_user_data);
+        const SignAnimationPlaybackResult result =
+            s_rendered_clip_count == 0
+                ? SIGN_ANIMATION_PLAYBACK_NO_PLAYABLE_ASSETS
+                : s_failed_clip_count > 0
+                      ? SIGN_ANIMATION_PLAYBACK_COMPLETED_WITH_SKIPS
+                      : SIGN_ANIMATION_PLAYBACK_COMPLETED;
+        s_finished_callback(result, s_finished_user_data);
     }
 }
 
-static void begin_current_animation(void)
+static bool begin_current_animation(bool restart_pipeline)
 {
+    leave_jpeg_mode();
     if (s_queue_index >= s_queue_count) {
         finish_playback();
-        return;
+        return true;
     }
-
-    const SignAnimation *animation = s_queue[s_queue_index];
-    s_frame_index = 0;
-    s_from_pose = NEUTRAL_POSE;
-    s_to_pose = animation->frames[0].pose;
-    s_transition_started_at = lv_tick_get();
-    apply_pose(&s_from_pose);
-    lv_label_set_text_fmt(s_word_label,
-                          "%s   %u/%u",
-                          animation->word,
-                          (unsigned)(s_queue_index + 1),
-                          (unsigned)s_queue_count);
+    if (restart_pipeline) {
+        cancel_clip_pipeline();
+        char names[SIGN_QUEUE_CAPACITY][SD_JPEG_CLIP_NAME_MAX] = {};
+        for (size_t i = 0; i < s_queue_count; ++i) {
+            strlcpy(names[i], s_queue[i].jpeg_name, sizeof(names[i]));
+        }
+        if (!ensure_pipeline() ||
+            !sign_animation_pipeline_request(names, s_queue_count, s_queue_index,
+                                             s_playback_generation)) {
+            ESP_LOGE(TAG, "Asynchronous JPEG sequence is unavailable");
+            abort_playback_without_callback();
+            return false;
+        }
+    }
+    /* Natural transitions retain the displayed slot and all future frames. */
+    memset(&s_jpeg_manifest, 0, sizeof(s_jpeg_manifest));
+    s_jpeg_total_read_ms = 0;
+    s_jpeg_total_decode_ms = 0;
+    s_jpeg_max_read_ms = 0;
+    s_jpeg_max_decode_ms = 0;
+    s_jpeg_frames_decoded = 0;
+    s_jpeg_present_intervals = 0;
+    s_jpeg_present_interval_us = 0;
+    s_jpeg_max_present_interval_ms = 0;
+    s_last_present_us = 0;
+    s_jpeg_rebuffer_count = 0;
+    s_jpeg_rebuffer_logged = false;
+    s_waiting_for_first_frame = true;
+    s_clip_epoch_us = 0;
+    s_next_frame_deadline_us = 0;
+    s_jpeg_frame_index = 0;
+    const SignQueueEntry *entry = &s_queue[s_queue_index];
+    lv_label_set_text_fmt(s_word_label, "%s  ASL   %u/%u",
+                          entry->display_word[0] ? entry->display_word : entry->jpeg_name,
+                          (unsigned)(s_queue_index + 1), (unsigned)s_queue_count);
     lv_label_set_text(s_primary_label, "Skip");
+    return true;
 }
 
 static void animation_timer_cb(lv_timer_t *timer)
@@ -544,65 +497,220 @@ static void animation_timer_cb(lv_timer_t *timer)
         return;
     }
 
-    const SignAnimation *animation = s_queue[s_queue_index];
-    const SignKeyframe *frame = &animation->frames[s_frame_index];
-    const uint32_t elapsed = lv_tick_elaps(s_transition_started_at);
-    const uint32_t amount = elapsed >= frame->duration_ms
-                                ? 256
-                                : (elapsed * 256U) / frame->duration_ms;
-    const AvatarPose pose = interpolate_pose(&s_from_pose, &s_to_pose, amount);
-    apply_pose(&pose);
-
-    const uint32_t frame_fraction = ((uint32_t)s_frame_index * 100U +
-                                     (amount * 100U) / 256U) /
-                                    animation->frame_count;
-    const uint32_t total_progress = ((uint32_t)s_queue_index * 100U + frame_fraction) /
-                                    s_queue_count;
-    lv_bar_set_value(s_progress_bar, (int32_t)total_progress, LV_ANIM_OFF);
-
-    if (amount < 256) {
-        return;
+    SignAnimationPipelineError error = {};
+    while (sign_animation_pipeline_receive_error(&error)) {
+        if (error.generation != s_playback_generation || error.clip_index >= s_queue_count) {
+            continue;
+        }
+        s_clip_errors[error.clip_index] = error;
     }
 
-    s_from_pose = s_to_pose;
-    ++s_frame_index;
-    if (s_frame_index >= animation->frame_count) {
+    /* Future errors cannot cut short the current clip or its final display. */
+    if (s_current_slot != SIGN_INVALID_SLOT &&
+        (!s_frame_rendered || (uint64_t)esp_timer_get_time() < s_next_frame_deadline_us)) {
+        return;
+    }
+    if (s_clip_errors[s_queue_index].code != 0) {
+        error = s_clip_errors[s_queue_index];
+        ESP_LOGE(TAG,
+                 "JPEG clip %s failed at frame %u (error=%d); advancing",
+                 s_queue_index < s_queue_count ? s_queue[s_queue_index].jpeg_name : "?",
+                 (unsigned)error.frame_index,
+                 (int)error.code);
+        mark_current_clip_failed();
         ++s_queue_index;
-        begin_current_animation();
+        begin_current_animation(false);
         return;
     }
-    s_to_pose = animation->frames[s_frame_index].pose;
-    s_transition_started_at = lv_tick_get();
+
+    size_t kept = 0;
+    for (size_t i = 0; i < s_pending_count; ++i) {
+        if (s_pending_frames[i].clip_index < s_queue_index) {
+            sign_animation_pipeline_release_frame(s_pending_frames[i].slot);
+        } else {
+            s_pending_frames[kept++] = s_pending_frames[i];
+        }
+    }
+    s_pending_count = kept;
+    SignAnimationPipelineFrame incoming = {};
+    if (s_pending_count < SIGN_ANIMATION_PIPELINE_RGB_SLOTS) {
+        while (sign_animation_pipeline_receive_frame(&incoming)) {
+            if (incoming.generation != s_playback_generation ||
+                incoming.clip_index < s_queue_index || incoming.clip_index >= s_queue_count ||
+                incoming.slot >= SIGN_ANIMATION_PIPELINE_RGB_SLOTS) {
+                sign_animation_pipeline_release_frame(incoming.slot);
+                continue;
+            }
+            s_pending_frames[s_pending_count++] = incoming;
+            if (s_pending_count == SIGN_ANIMATION_PIPELINE_RGB_SLOTS) break;
+        }
+    }
+
+    if (s_waiting_for_first_frame) {
+        if (s_pending_count == 0 || s_pending_frames[0].clip_index != s_queue_index) {
+            return;
+        }
+        s_jpeg_manifest = s_pending_frames[0].manifest;
+        if (s_jpeg_manifest.width != SIGN_STAGE_WIDTH ||
+            s_jpeg_manifest.height != SIGN_STAGE_HEIGHT ||
+            s_jpeg_manifest.frame_count == 0 ||
+            s_pending_frames[0].logical_index != 0) {
+            ESP_LOGE(TAG, "Invalid asynchronous JPEG manifest for %s",
+                     s_queue[s_queue_index].jpeg_name);
+            mark_current_clip_failed();
+            ++s_queue_index;
+            begin_current_animation(false);
+            return;
+        }
+    }
+
+    if (s_jpeg_manifest.frame_count == 0 ||
+        s_queue_index >= s_queue_count) {
+        return;
+    }
+
+    const uint32_t total_frames =
+        (uint32_t)s_jpeg_manifest.frame_count * SIGN_ANIMATION_PIPELINE_PASSES;
+    if (!s_waiting_for_first_frame) {
+        if (s_jpeg_frame_index + 1 >= total_frames) {
+            ++s_queue_index;
+            begin_current_animation(false);
+            return;
+        }
+    }
+
+    if (!s_waiting_for_first_frame && s_pending_count == 0 &&
+        !s_jpeg_rebuffer_logged) {
+        ++s_jpeg_rebuffer_count;
+        s_jpeg_rebuffer_logged = true;
+    }
+    const uint32_t next_index = s_waiting_for_first_frame ? 0 : s_jpeg_frame_index + 1U;
+    const uint32_t remaining = total_frames - next_index;
+    /* Initial prefill owns all three slots; rebuffer keeps the displayed slot. */
+    uint32_t watermark = s_waiting_for_first_frame ?
+        SIGN_ANIMATION_PIPELINE_RGB_SLOTS - (s_current_slot != SIGN_INVALID_SLOT ? 1U : 0U) :
+        (s_jpeg_rebuffer_logged ? SIGN_ANIMATION_PIPELINE_RGB_SLOTS - 1U : 1U);
+    if (watermark > remaining) watermark = remaining;
+    if (s_pending_count < watermark) return;
+
+    const SignAnimationPipelineFrame frame = s_pending_frames[0];
+    if (frame.clip_index != s_queue_index || frame.logical_index != next_index) {
+        ESP_LOGE(TAG, "Out-of-order JPEG frame; advancing");
+        mark_current_clip_failed();
+        ++s_queue_index;
+        begin_current_animation(false);
+        return;
+    }
+    s_jpeg_frame_index = next_index;
+    if (s_waiting_for_first_frame) {
+        ++s_rendered_clip_count;
+    }
+    set_frame_source(&frame);
+    if (next_index == 0) {
+        ESP_LOGI(TAG, "JPEG first frame %s: read=%u ms, decode=%u ms, %u/%u FPS",
+                 s_queue[s_queue_index].jpeg_name, (unsigned)frame.read_ms,
+                 (unsigned)frame.decode_ms, (unsigned)s_jpeg_manifest.fps_num,
+                 (unsigned)s_jpeg_manifest.fps_den);
+    }
+    if (frame.frame_index == 0) {
+        ESP_LOGI(TAG,
+                 "JPEG clip %s pass %u/%u",
+                 s_queue[s_queue_index].jpeg_name,
+                 (unsigned)(next_index / s_jpeg_manifest.frame_count + 1U),
+                 (unsigned)SIGN_ANIMATION_PIPELINE_PASSES);
+    }
+    s_jpeg_total_read_ms += frame.read_ms;
+    s_jpeg_total_decode_ms += frame.decode_ms;
+    if (frame.read_ms > s_jpeg_max_read_ms) s_jpeg_max_read_ms = frame.read_ms;
+    if (frame.decode_ms > s_jpeg_max_decode_ms) s_jpeg_max_decode_ms = frame.decode_ms;
+    ++s_jpeg_frames_decoded;
+    --s_pending_count;
+    memmove(s_pending_frames, s_pending_frames + 1,
+            s_pending_count * sizeof(s_pending_frames[0]));
+    s_waiting_for_first_frame = false;
+    s_jpeg_mode = true;
+    s_jpeg_rebuffer_logged = false;
+    const uint32_t frame_progress = ((s_jpeg_frame_index + 1U) * 100U) / total_frames;
+    const uint32_t total_progress =
+        ((uint32_t)s_queue_index * 100U + frame_progress) / s_queue_count;
+    lv_bar_set_value(s_progress_bar, (int32_t)total_progress, LV_ANIM_OFF);
 }
 
-static void start_queue(void)
+static SignAnimationPlayResult start_queue(void)
 {
     if (s_queue_count == 0 || s_overlay == NULL) {
-        return;
+        return s_overlay == NULL
+                   ? SIGN_ANIMATION_PLAY_PLAYER_UNAVAILABLE
+                   : SIGN_ANIMATION_PLAY_NO_MATCH;
     }
     if (s_timer != NULL) {
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
+    leave_jpeg_mode();
     s_queue_index = 0;
     s_playing = true;
+    s_rendered_clip_count = 0;
+    s_failed_clip_count = 0;
     update_sequence_label();
     lv_bar_set_value(s_progress_bar, 0, LV_ANIM_OFF);
     lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_overlay);
-    begin_current_animation();
-    s_timer = lv_timer_create(animation_timer_cb, SIGN_TIMER_PERIOD_MS, NULL);
-    ESP_LOGI(TAG, "Playing %u mapped signs", (unsigned)s_queue_count);
+    if (!begin_current_animation(true)) {
+        return SIGN_ANIMATION_PLAY_PIPELINE_UNAVAILABLE;
+    }
+    if (s_playing) {
+        s_timer = lv_timer_create(animation_timer_cb, SIGN_TIMER_PERIOD_MS, NULL);
+        if (s_timer == NULL) {
+            abort_playback_without_callback();
+            return SIGN_ANIMATION_PLAY_PLAYER_UNAVAILABLE;
+        }
+        ESP_LOGI(TAG, "Playing %u mapped signs", (unsigned)s_queue_count);
+    }
+    return SIGN_ANIMATION_PLAY_STARTED;
+}
+
+static SignAnimationPlayResult play_explicit_clip_name(const char *asset_name)
+{
+    if (s_overlay == NULL || asset_name == NULL) {
+        return SIGN_ANIMATION_PLAY_PLAYER_UNAVAILABLE;
+    }
+
+    const size_t length = strnlen(asset_name, SD_JPEG_CLIP_NAME_MAX);
+    if (length == 0 || length >= SD_JPEG_CLIP_NAME_MAX) {
+        return SIGN_ANIMATION_PLAY_NO_MATCH;
+    }
+
+    SignQueueEntry candidate = {};
+    for (size_t i = 0; i < length; ++i) {
+        const unsigned char value = (unsigned char)asset_name[i];
+        if (!isalnum(value)) {
+            return SIGN_ANIMATION_PLAY_NO_MATCH;
+        }
+        candidate.jpeg_name[i] = (char)toupper(value);
+        candidate.display_word[i] = candidate.jpeg_name[i];
+    }
+
+    if (!ensure_pipeline()) {
+        return SIGN_ANIMATION_PLAY_PIPELINE_UNAVAILABLE;
+    }
+    s_queue[0] = candidate;
+    s_queue_count = 1;
+    return start_queue();
 }
 
 static void primary_button_cb(lv_event_t *event)
 {
     (void)event;
     if (s_playing) {
-        ++s_queue_index;
-        begin_current_animation();
+        const size_t skipped = s_queue_index;
+        do {
+            ++s_queue_index;
+        } while (s_queue_index < s_queue_count &&
+                 strcmp(s_queue[skipped].jpeg_name, s_queue[s_queue_index].jpeg_name) == 0);
+        (void)begin_current_animation(true);
     } else {
-        start_queue();
+        (void)start_queue();
     }
 }
 
@@ -676,48 +784,24 @@ bool sign_animation_player_create(lv_obj_t *parent,
     lv_obj_set_style_pad_all(stage, 0, LV_PART_MAIN);
     lv_obj_clear_flag(stage, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_left_arm = lv_line_create(stage);
-    s_right_arm = lv_line_create(stage);
-    lv_obj_set_style_line_color(s_left_arm, color_hex(0x58a6ff), LV_PART_MAIN);
-    lv_obj_set_style_line_color(s_right_arm, color_hex(0x58a6ff), LV_PART_MAIN);
-    lv_obj_set_style_line_width(s_left_arm, 13, LV_PART_MAIN);
-    lv_obj_set_style_line_width(s_right_arm, 13, LV_PART_MAIN);
-    lv_obj_set_style_line_rounded(s_left_arm, true, LV_PART_MAIN);
-    lv_obj_set_style_line_rounded(s_right_arm, true, LV_PART_MAIN);
+    s_jpeg_image = lv_img_create(stage);
+    lv_obj_add_event_cb(s_jpeg_image, frame_drawn_cb, LV_EVENT_DRAW_POST, NULL);
+    lv_obj_set_pos(s_jpeg_image, 0, 0);
+    lv_obj_set_size(s_jpeg_image, SIGN_STAGE_WIDTH, SIGN_STAGE_HEIGHT);
+    lv_obj_add_flag(s_jpeg_image, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(s_jpeg_image, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *torso = lv_obj_create(stage);
-    lv_obj_set_pos(torso, 126, 104);
-    lv_obj_set_size(torso, 68, 108);
-    lv_obj_set_style_radius(torso, 28, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(torso, color_hex(0x1f6feb), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(torso, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(torso, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(torso, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *placeholder = lv_label_create(stage);
+    lv_label_set_text(placeholder, "SignAvatars 3D");
+    lv_obj_set_style_text_color(placeholder, color_hex(0x484f58), LV_PART_MAIN);
+    lv_obj_set_style_text_font(placeholder, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_center(placeholder);
 
-    lv_obj_t *head = lv_obj_create(stage);
-    lv_obj_set_pos(head, 133, 28);
-    lv_obj_set_size(head, 54, 64);
-    lv_obj_set_style_radius(head, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(head, color_hex(0xffc6a5), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(head, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(head, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(head, LV_OBJ_FLAG_SCROLLABLE);
-
-    lv_obj_t *face = lv_label_create(head);
-    lv_label_set_text(face, "o  o\n --");
-    lv_obj_set_style_text_color(face, color_hex(0x24292f), LV_PART_MAIN);
-    lv_obj_set_style_text_font(face, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_style_text_align(face, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_center(face);
-
-    s_left_hand = create_hand(stage);
-    s_right_hand = create_hand(stage);
-    apply_pose(&NEUTRAL_POSE);
 
     s_sequence_label = lv_label_create(s_overlay);
     lv_obj_set_width(s_sequence_label, width - 24);
     lv_label_set_long_mode(s_sequence_label, LV_LABEL_LONG_DOT);
-    lv_label_set_text(s_sequence_label, "HELLO  YES  NO  HELP  THANKS");
+    lv_label_set_text(s_sequence_label, "SignAvatars ASL & Daily Expressions");
     lv_obj_set_style_text_color(s_sequence_label, color_hex(0x8b949e), LV_PART_MAIN);
     lv_obj_set_style_text_font(s_sequence_label, &lv_font_montserrat_12, LV_PART_MAIN);
     lv_obj_set_style_text_align(s_sequence_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
@@ -740,79 +824,54 @@ bool sign_animation_player_create(lv_obj_t *parent,
     return true;
 }
 
-size_t sign_animation_player_play_text(const char *text)
+bool sign_animation_player_prepare_pipeline(void)
+{
+    return ensure_pipeline();
+}
+
+SignAnimationPlayResult sign_animation_player_play_text(const char *text)
 {
     if (s_overlay == NULL || text == NULL) {
         ESP_LOGE(TAG, "Animation player is not available");
-        return 0;
+        return SIGN_ANIMATION_PLAY_PLAYER_UNAVAILABLE;
     }
-    const size_t mapped = map_text_to_queue(text);
+    SignQueueEntry candidate[SIGN_QUEUE_CAPACITY] = {};
+    const size_t mapped = map_text_to_queue(text, candidate);
     if (mapped > 0) {
-        start_queue();
+        if (!ensure_pipeline()) {
+            ESP_LOGE(TAG, "JPEG animation pipeline is unavailable");
+            return SIGN_ANIMATION_PLAY_PIPELINE_UNAVAILABLE;
+        }
+        memcpy(s_queue, candidate, mapped * sizeof(candidate[0]));
+        s_queue_count = mapped;
+        return start_queue();
     } else {
         ESP_LOGI(TAG, "No supported sign words in assistant text");
+        return SIGN_ANIMATION_PLAY_NO_MATCH;
     }
-    return mapped;
 }
 
 bool sign_animation_player_play_sd_asset(const char *asset_name)
 {
-    if (s_overlay == NULL || asset_name == NULL) {
-        ESP_LOGE(TAG, "Animation player is not available");
-        return false;
-    }
+    return play_explicit_clip_name(asset_name) == SIGN_ANIMATION_PLAY_STARTED;
+}
 
-    ESP_LOGI(TAG, "Loading SD animation asset '%s'", asset_name);
-
-    SdAnimationAsset asset = {};
-    uint32_t read_parse_ms = 0;
-    size_t bytes = 0;
-    if (!sd_animation_assets_load(asset_name, &asset, &read_parse_ms, &bytes)) {
-        lv_label_set_text(s_word_label, "SD asset failed");
-        return false;
-    }
-
-    for (size_t index = 0; index < asset.frame_count; ++index) {
-        const SdAnimationFrame *source = &asset.frames[index];
-        s_sd_frames[index] = (SignKeyframe){
-            .pose = {
-                .left_elbow_x = source->left_elbow_x,
-                .left_elbow_y = source->left_elbow_y,
-                .left_hand_x = source->left_hand_x,
-                .left_hand_y = source->left_hand_y,
-                .right_elbow_x = source->right_elbow_x,
-                .right_elbow_y = source->right_elbow_y,
-                .right_hand_x = source->right_hand_x,
-                .right_hand_y = source->right_hand_y,
-                .left_shape = (HandShape)source->left_shape,
-                .right_shape = (HandShape)source->right_shape,
-            },
-            .duration_ms = source->duration_ms,
-        };
-    }
-    strlcpy(s_sd_word, asset.word, sizeof(s_sd_word));
-    s_sd_animation.word = s_sd_word;
-    s_sd_animation.frame_count = asset.frame_count;
-    s_queue_count = 1;
-    s_queue[0] = &s_sd_animation;
-    ESP_LOGI(TAG,
-             "SD animation ready: %s (%u bytes, load=%u ms)",
-             s_sd_word,
-             (unsigned)bytes,
-             (unsigned)read_parse_ms);
-    start_queue();
-    return true;
+bool sign_animation_player_play_sd_skeletal_asset(const char *asset_name)
+{
+    return play_explicit_clip_name(asset_name) == SIGN_ANIMATION_PLAY_STARTED;
 }
 
 void sign_animation_player_stop(void)
 {
+    cancel_clip_pipeline();
     s_playing = false;
     if (s_timer != NULL) {
         lv_timer_del(s_timer);
         s_timer = NULL;
     }
     if (s_overlay != NULL) {
-        apply_pose(&NEUTRAL_POSE);
+        leave_jpeg_mode();
+        set_jpeg_visible(false);
         lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     }
 }
@@ -831,10 +890,10 @@ void sign_animation_player_set_finished_callback(SignAnimationFinishedCallback c
 
 size_t sign_animation_player_supported_word_count(void)
 {
-    return ARRAY_SIZE(ANIMATIONS);
+    return ARRAY_SIZE(JPEG_ALIASES);
 }
 
 const char *sign_animation_player_supported_word(size_t index)
 {
-    return index < ARRAY_SIZE(ANIMATIONS) ? ANIMATIONS[index].word : NULL;
+    return index < ARRAY_SIZE(JPEG_ALIASES) ? JPEG_ALIASES[index].token : NULL;
 }

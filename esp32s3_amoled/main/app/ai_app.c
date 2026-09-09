@@ -170,10 +170,49 @@ static void set_state(ChatUiState state)
     }
 }
 
-static void animation_finished_cb(void *user_data)
+static void set_animation_message(const char *message)
+{
+    if (s_listen_display_label != NULL && message != NULL) {
+        lv_label_set_text(s_listen_display_label, message);
+    }
+}
+
+static void animation_finished_cb(SignAnimationPlaybackResult result, void *user_data)
 {
     (void)user_data;
     set_state(CHAT_UI_READY);
+    if (s_conversation_mode != CONVERSATION_MODE_LISTEN) {
+        return;
+    }
+    switch (result) {
+        case SIGN_ANIMATION_PLAYBACK_COMPLETED_WITH_SKIPS:
+            set_animation_message("Some matching animations were unavailable.");
+            break;
+        case SIGN_ANIMATION_PLAYBACK_NO_PLAYABLE_ASSETS:
+            set_animation_message(
+                "Matching animation files are missing or unreadable on the SD card.");
+            break;
+        case SIGN_ANIMATION_PLAYBACK_COMPLETED:
+        default:
+            break;
+    }
+}
+
+static void report_animation_start_failure(SignAnimationPlayResult result)
+{
+    set_state(CHAT_UI_READY);
+    switch (result) {
+        case SIGN_ANIMATION_PLAY_NO_MATCH:
+            set_animation_message("No animation matches the recognized words.");
+            break;
+        case SIGN_ANIMATION_PLAY_PIPELINE_UNAVAILABLE:
+        case SIGN_ANIMATION_PLAY_PLAYER_UNAVAILABLE:
+            set_animation_message("Animation player is unavailable. Please try again.");
+            break;
+        case SIGN_ANIMATION_PLAY_STARTED:
+        default:
+            break;
+    }
 }
 
 static void stop_thinking(void)
@@ -331,10 +370,12 @@ static void show_setup_modal(const char *setup_text)
 {
     char ssid[33] = {};
     char password[65] = {};
+    bool open_network = false;
     if (setup_text == NULL ||
         sscanf(setup_text, "Setup %32s / %64s / 192.168.4.1", ssid, password) != 2) {
         return;
     }
+    open_network = strcmp(password, "open") == 0;
     hide_setup_modal();
     s_setup_modal = lv_obj_create(s_ai_screen);
     lv_obj_set_pos(s_setup_modal, 18, 52);
@@ -355,11 +396,15 @@ static void show_setup_modal(const char *setup_text)
 
 #if LV_USE_QRCODE
     char qr_payload[160] = {};
-    snprintf(qr_payload,
-             sizeof(qr_payload),
-             "WIFI:T:WPA;S:%s;P:%s;;",
-             ssid,
-             password);
+    if (open_network) {
+        snprintf(qr_payload, sizeof(qr_payload), "WIFI:T:nopass;S:%s;;", ssid);
+    } else {
+        snprintf(qr_payload,
+                 sizeof(qr_payload),
+                 "WIFI:T:WPA;S:%s;P:%s;;",
+                 ssid,
+                 password);
+    }
     lv_obj_t *qr = lv_qrcode_create(s_setup_modal,
                                     154,
                                     color_hex(0x0d1117),
@@ -369,10 +414,16 @@ static void show_setup_modal(const char *setup_text)
 #endif
 
     lv_obj_t *details = lv_label_create(s_setup_modal);
-    lv_label_set_text_fmt(details,
-                          "Network: %s\nPassword: %s\nThen open 192.168.4.1",
-                          ssid,
-                          password);
+    if (open_network) {
+        lv_label_set_text_fmt(details,
+                              "Network: %s\nNo password required\nThen open 192.168.4.1",
+                              ssid);
+    } else {
+        lv_label_set_text_fmt(details,
+                              "Network: %s\nPassword: %s\nThen open 192.168.4.1",
+                              ssid,
+                              password);
+    }
     lv_obj_set_width(details, 300);
     lv_label_set_long_mode(details, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(details, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
@@ -552,10 +603,16 @@ static void record_button_event_cb(lv_event_t *event)
 {
     const lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_PRESSED) {
-        if (!speech_service_begin_recording()) {
+        const SpeechRecordingResult result = speech_service_begin_recording();
+        if (result != SPEECH_RECORDING_STARTED) {
             set_state(CHAT_UI_ERROR);
             if (s_listen_display_label != NULL) {
-                lv_label_set_text(s_listen_display_label, "Microphone is busy. Try again in a moment.");
+                const char *message = result == SPEECH_RECORDING_UNAVAILABLE
+                                          ? "Microphone service unavailable. Restart device."
+                                          : result == SPEECH_RECORDING_QUEUE_FULL
+                                                ? "Microphone command queue is full. Try again."
+                                                : "Microphone is busy. Try again in a moment.";
+                lv_label_set_text(s_listen_display_label, message);
             }
         }
     } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
@@ -921,7 +978,7 @@ void ai_app_handle_chat_event(const ChatUiEvent *event)
                 lv_label_set_text(label, s_assistant_text);
             }
             if (s_conversation_mode != CONVERSATION_MODE_ASSISTANT) {
-                sign_animation_player_play_text(s_assistant_text);
+                (void)sign_animation_player_play_text(s_assistant_text);
             }
             break;
         case CHAT_UI_EVENT_ERROR:
@@ -970,24 +1027,22 @@ void ai_app_handle_chat_event(const ChatUiEvent *event)
             if (s_ai_screen != NULL && lv_scr_act() != s_ai_screen) {
                 lv_scr_load(s_ai_screen);
             }
-            if (sign_animation_player_play_text(event->text) == 0) {
-                set_state(CHAT_UI_READY);
-                if (s_listen_display_label != NULL) {
-                    lv_label_set_text(s_listen_display_label,
-                                      "No supported animation was available.");
-                }
+            const SignAnimationPlayResult result =
+                sign_animation_player_play_text(event->text);
+            if (result != SIGN_ANIMATION_PLAY_STARTED) {
+                report_animation_start_failure(result);
             }
             break;
         case CHAT_UI_EVENT_PLAY_SD_ANIMATION:
-            /* The serial SD test is normally launched from Home. */
+        case CHAT_UI_EVENT_PLAY_SD_SKELETAL_ANIMATION:
             if (s_ai_screen != NULL && lv_scr_act() != s_ai_screen) {
                 lv_scr_load(s_ai_screen);
             }
-            if (!sign_animation_player_play_sd_asset(event->text)) {
+            if (!sign_animation_player_play_sd_skeletal_asset(event->text)) {
                 set_state(CHAT_UI_READY);
                 if (s_listen_display_label != NULL) {
                     lv_label_set_text(s_listen_display_label,
-                                      "SD animation could not load. Check card and asset.");
+                                      "SD animation asset failed. Check the card and clip.");
                 }
             }
             break;
