@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 from aura_backend.providers.gemini import GeminiProvider
 from aura_backend.providers.openai import OpenAIProvider
-from aura_backend.providers.base import SpeechInterpretation
+from aura_backend.providers.base import ProviderFailure, SpeechInterpretation
 from aura_backend.animation_pack import (
     ANIMATION_ALIASES,
     ANIMATION_PACK_ID,
@@ -351,8 +351,8 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
                 16,
             )
             self.assertEqual(
-                schema["properties"]["animation_tokens"]["items"]["enum"],
-                ["HELLO", "HELP"],
+                schema["properties"]["animation_tokens"]["items"],
+                {"type": "string"},
             )
             return httpx.Response(
                 200,
@@ -394,6 +394,57 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.transcript, "Hello, please wait.")
         self.assertEqual(result.animation_tokens, ("HELLO", "HELP"))
         self.assertEqual(result.confidence, 1.0)
+
+    async def test_gemini_speech_schema_omits_full_animation_vocabulary(self) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            generation_config = body["generationConfig"]
+            token_schema = generation_config["responseSchema"]["properties"][
+                "animation_tokens"
+            ]
+            self.assertEqual(token_schema["items"], {"type": "string"})
+            self.assertNotIn("enum", token_schema["items"])
+
+            instruction = body["contents"][0]["parts"][1]["text"]
+            self.assertIn(ANIMATION_TOKENS[0], instruction)
+            self.assertIn(ANIMATION_TOKENS[-1], instruction)
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "finishReason": "STOP",
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "transcript": "Hello",
+                                                "display_text": "Hello",
+                                                "animation_tokens": [
+                                                    "HELLO",
+                                                    "NOT_SUPPORTED",
+                                                ],
+                                            }
+                                        )
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                },
+            )
+
+        provider = GeminiProvider(
+            "key", "gemini-3.5-flash-lite", 2, httpx.MockTransport(handler)
+        )
+        result = await provider.interpret_speech(
+            audio_pcm=b"\x00\x00" * 1_600,
+            sample_rate=16_000,
+            supported_tokens=ANIMATION_TOKENS,
+            language="en",
+        )
+        self.assertEqual(result.animation_tokens, ("HELLO",))
 
     async def test_gemini_speech_accepts_null_animation_tokens(self) -> None:
         async def handler(request: httpx.Request) -> httpx.Response:
@@ -606,3 +657,19 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.transcript, "Hello, can you help me?")
         self.assertEqual(result.animation_tokens, ("HELLO", "HELP"))
+
+    async def test_gemini_speech_reports_timeout_explicitly(self) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("provider timed out", request=request)
+
+        provider = GeminiProvider(
+            "key", "gemini-3.5-flash-lite", 2, httpx.MockTransport(handler)
+        )
+        with self.assertRaises(ProviderFailure) as context:
+            await provider.interpret_speech(
+                audio_pcm=b"\x00\x00" * 1_600,
+                sample_rate=16_000,
+                supported_tokens=("HELLO",),
+                language="en",
+            )
+        self.assertEqual(context.exception.code, "TIMEOUT")

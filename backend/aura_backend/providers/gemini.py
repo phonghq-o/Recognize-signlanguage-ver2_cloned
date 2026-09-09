@@ -302,6 +302,8 @@ class GeminiProvider(ChatProvider):
                             yield ProviderEvent(kind="delta", text=text)
         except ProviderFailure:
             raise
+        except httpx.TimeoutException as exc:
+            raise ProviderFailure("TIMEOUT", "Gemini chat request timed out") from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 429:
@@ -403,7 +405,12 @@ class GeminiProvider(ChatProvider):
                 "animation_tokens": {
                     "type": "array",
                     "maxItems": MAX_ANIMATION_TOKENS,
-                    "items": {"type": "string", "enum": list(allowed)},
+                    # Keep the provider schema small. Embedding the complete
+                    # animation vocabulary here can make Gemini reject the
+                    # request with HTTP 400 INVALID_ARGUMENT as the label set
+                    # grows. The prompt still supplies the allowed values, and
+                    # responses are filtered against allowed_set below.
+                    "items": {"type": "string"},
                 },
                 "confidence": {
                     "type": "number",
@@ -572,6 +579,8 @@ class GeminiProvider(ChatProvider):
                             ) from exc
         except ProviderFailure:
             raise
+        except httpx.TimeoutException as exc:
+            raise ProviderFailure("TIMEOUT", "Gemini speech request timed out") from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 429:
