@@ -226,7 +226,7 @@ async def speech_interpret(request: Request):
             exc.code,
             exc.message,
         )
-        status = 429 if exc.code == "QUOTA_EXCEEDED" else 503
+        status = 429 if exc.code == "QUOTA_EXCEEDED" else 504 if exc.code == "TIMEOUT" else 503
         public_message = exc.message
         if exc.code == "PROVIDER_BUSY":
             public_message = "Speech recognition failed. Check the backend log and retry."
