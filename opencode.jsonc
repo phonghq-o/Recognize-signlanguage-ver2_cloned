@@ -2,7 +2,8 @@
   "$schema": "https://opencode.ai/schema.json",
   "name": "AURA-Assistive-Sign-Language-System",
   "instructions": [
-    "When searching or reading files, consult AI_INDEX.md first to jump directly to target source files. Do not scan tools/blender-portable, tools/cad_runtime, SignAvatars, build directories, or raw dataset files."
+    "When searching or reading files, consult AI_INDEX.md first to jump directly to target source files. Do not scan tools/blender-portable, tools/cad_runtime, SignAvatars, build directories, or raw dataset files.",
+    "Do not read or rely on docs/system_spec because it is obsolete and may contradict the implementation. Use current source code, tests, build configuration, and runtime evidence as the source of truth unless the user explicitly asks to inspect those specifications."
   ],
   "ignore": [
     "**/SignAvatars/**",
@@ -14,6 +15,7 @@
     "**/build-*/**",
     "**/data/**",
     "**/tmp/**",
+    "**/docs/system_spec/**",
     "**/esp32s3_pixel_video/**",
     "**/*.pdf",
     "**/*.mp4",

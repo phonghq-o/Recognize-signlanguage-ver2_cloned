@@ -113,3 +113,7 @@ Thumbs.db
 backend/.env
 backend/.env.*
 !backend/.env.example
+
+# 8. Obsolete generated specifications (not a source of truth)
+docs/system_spec/
+**/docs/system_spec/**
