@@ -14,7 +14,7 @@ class Settings:
     nonce_ttl_seconds: int = 600
     provider_timeout_seconds: float = 30.0
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash-lite"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_live_model: str = "gemini-3.1-flash-live-preview"
     openai_api_key: str = ""
     openai_model: str = "gpt-5.6-luna"
@@ -41,7 +41,7 @@ class Settings:
             provider_timeout_seconds=float(os.getenv("AURA_PROVIDER_TIMEOUT_SECONDS", "30")),
             gemini_api_key=os.getenv("AURA_GEMINI_API_KEY", "").strip(),
             gemini_model=os.getenv(
-                "AURA_GEMINI_MODEL", "gemini-2.5-flash-lite"
+                "AURA_GEMINI_MODEL", "gemini-3.5-flash-lite"
             ).strip(),
             gemini_live_model=os.getenv(
                 "AURA_GEMINI_LIVE_MODEL", "gemini-3.1-flash-live-preview"
