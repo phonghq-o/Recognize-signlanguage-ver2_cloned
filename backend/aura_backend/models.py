@@ -64,5 +64,5 @@ class SpeechInterpretResponse(BaseModel):
         default_factory=list,
         max_length=MAX_ANIMATION_TOKENS,
     )
-    animation_pack: Literal["sd-jpeg-en-v1"] = ANIMATION_PACK_ID
+    animation_pack: Literal["sd-jpeg-en-real-pitch-v1"] = ANIMATION_PACK_ID
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)

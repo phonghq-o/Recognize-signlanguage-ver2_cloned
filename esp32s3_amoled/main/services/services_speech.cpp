@@ -426,7 +426,8 @@ static bool upload_audio(const uint8_t *pcm, size_t pcm_bytes)
             esp_http_client_set_header(client, "X-Request-ID", request_id);
             esp_http_client_set_header(client, "X-Audio-Format", "pcm-s16le");
             esp_http_client_set_header(client, "X-Sample-Rate", sample_rate);
-            esp_http_client_set_header(client, "X-Animation-Pack", "sd-jpeg-en-v1");
+            esp_http_client_set_header(
+                client, "X-Animation-Pack", "sd-jpeg-en-real-pitch-v1");
             esp_http_client_set_post_field(
                 client, reinterpret_cast<const char *>(pcm), static_cast<int>(pcm_bytes));
 

@@ -88,6 +88,42 @@ _WORD_TO_ANIMATION = {
     "appointment": "APPOINTMENT", "arrive": "ARRIVE",
 }
 
+# The generated real-signer contract is the source of truth for direct
+# one-word mappings.  This deliberately overwrites stale aliases above (for
+# example FOOD previously pointed at EAT) without changing the tokenizer.
+_WORD_TO_ANIMATION.update(
+    {
+        token.lower(): token
+        for token in SUPPORTED_ANIMATION_TOKENS
+        if "_" not in token
+    }
+)
+_WORD_TO_ANIMATION.update(
+    {
+        "hi": "HELLO",
+        "hey": "HELLO",
+        "yeah": "YES",
+        "yep": "YES",
+        "nope": "NO",
+        "thank": "THANK_YOU",
+        "thanks": "THANK_YOU",
+        "me": "I",
+        "my": "I",
+        "myself": "I",
+        "assist": "HELP",
+        "assistance": "HELP",
+        "restroom": "BATHROOM",
+        "toilet": "BATHROOM",
+        "physician": "DOCTOR",
+        "clinic": "HOSPITAL",
+        "telephone": "PHONE",
+        "done": "FINISH",
+        "begin": "START",
+        "scared": "AFRAID",
+        "exhausted": "TIRED",
+    }
+)
+
 _TRANSCRIPT_WORD_RE = re.compile(r"[a-zA-Z0-9]+")
 
 

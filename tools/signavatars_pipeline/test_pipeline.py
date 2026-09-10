@@ -21,6 +21,7 @@ import render_signavatars_pack as render
 import upload_jpeg_pack as upload
 import export_mp4_pack as mp4
 import prepare_how2sign_daily as prepare
+import prepare_wlasl_real_video as real_video
 from pipeline_common import reject_output_overlap, resample_smplx_pose, sample_frame_indexes
 
 
@@ -224,6 +225,12 @@ class PipelineTests(unittest.TestCase):
         (self.clip / "CLIP.AUR").write_bytes(pack.build_container([self.image], 20, 1))
         self.assertEqual([item.leaf for item in upload.collect_files(self.root, None)], ["CLIP.AUR"])
 
+    def test_upload_ack_timeout_defaults_below_device_idle_timeout(self):
+        with patch("sys.argv", ["upload"]):
+            args = upload.parse_args()
+        self.assertGreater(args.ack_timeout, 0)
+        self.assertLess(args.ack_timeout, 5.0)
+
     def test_upload_stale_formats(self):
         (self.clip / "CLIP.AUR").write_bytes(pack.build_container([self.image], 20, 1))
         (self.clip / "F000.JPG").write_bytes(self.image)
@@ -252,6 +259,48 @@ class PipelineTests(unittest.TestCase):
                      (2, 25, 0), (2, 25, 20, float("nan")), (2, 25, 20, -1)]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 sample_frame_indexes(*args)
+
+    def test_real_video_selection_contract(self):
+        selection = Path(__file__).with_name("selected_real_video_words.json")
+        words = real_video.load_selection(selection)
+        self.assertEqual(len(words), 20)
+        self.assertEqual(
+            words[0], real_video.WordSpec("ABOUT", "ABOUT", "ABOUT", "00416")
+        )
+        self.assertEqual(
+            words[1], real_video.WordSpec("AFTER", "AFTER", "AFTER", "01418")
+        )
+        self.assertEqual(
+            words[-1], real_video.WordSpec("ARRIVE", "ARRIVE", "ARRIVE", "03435")
+        )
+
+    def test_pitch_real_video_selection_contract(self):
+        selection = Path(__file__).with_name("pitch_real_video_words.json")
+        words = real_video.load_selection(selection)
+        self.assertEqual(len(words), 100)
+        self.assertEqual(len({word.token for word in words}), 100)
+        self.assertEqual(len({word.clip for word in words}), 100)
+        self.assertEqual(
+            words[2], real_video.WordSpec("I", "ME", "I", "35545")
+        )
+        self.assertEqual(
+            words[11],
+            real_video.WordSpec("THANK_YOU", "THANK YOU", "THANKYOU", "57655"),
+        )
+
+    def test_real_video_sampling_keeps_complete_timeline(self):
+        indexes = real_video.full_video_frame_indexes(69, 29.97)
+        self.assertEqual(len(indexes), 46)
+        self.assertEqual(indexes[0], 0)
+        self.assertEqual(indexes[-1], 68)
+
+    def test_real_video_center_crop_matches_existing_poc_geometry(self):
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[:, 175:1745] = 127
+        cropped = real_video.center_crop_resize(frame)
+        self.assertEqual(cropped.shape, (220, 320, 3))
+        encoded = real_video.encode_frame(cropped)
+        pack.validate_jpeg(encoded, "real signer")
 
     def test_smplx_resampling_preserves_endpoints_and_shape(self):
         pose = np.zeros((2, 182), dtype=np.float32)

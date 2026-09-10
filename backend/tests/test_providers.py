@@ -30,59 +30,54 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             animation_tokens_for_transcript(
                 "Hello, can you please help me? I need more food."
             ),
-            ["HELLO"],
+            ["HELLO", "CAN", "YOU", "PLEASE", "HELP", "I", "NEED", "FOOD"],
         )
 
     def test_exact_daily_phrases_map_to_their_clip_tokens(self) -> None:
         self.assertEqual(animation_tokens_for_transcript("Thank you"), ["THANK_YOU"])
         self.assertEqual(
             animation_tokens_for_transcript("Hello, can you hear me?"),
-            ["HELLO"],
+            ["HELLO", "CAN", "YOU", "HEAR", "I"],
         )
 
     def test_transcript_animation_mapping_skips_unprovisioned_words(self) -> None:
         self.assertEqual(
             animation_tokens_for_transcript("Goodbye, bye."),
-            [],
+            ["GOODBYE"],
         )
 
-    def test_transcript_animation_mapping_includes_complete_wlasl_sd_pack(self) -> None:
+    def test_transcript_animation_mapping_includes_pitch_words(self) -> None:
         words = (
-            "about after again agree airplane all allow almost alone already "
-            "always amazing angry animal another answer apartment apple "
-            "appointment arrive"
+            "help wait follow show take medicine safe danger ticket address "
+            "room door time"
         ).split()
         self.assertEqual(
             [animation_tokens_for_transcript(word)[0] for word in words],
-            [
-                "ABOUT", "AFTER", "AGAIN", "AGREE", "AIRPLANE", "ALL", "ALLOW",
-                "ALMOST", "ALONE", "ALREADY", "ALWAYS", "AMAZING", "ANGRY",
-                "ANIMAL", "ANOTHER", "ANSWER", "APARTMENT", "APPLE",
-                "APPOINTMENT", "ARRIVE",
-            ],
+            [word.upper() for word in words],
         )
 
-    def test_transcript_animation_mapping_prefers_longest_daily_phrases(self) -> None:
+    def test_transcript_animation_mapping_falls_back_to_real_signer_words(self) -> None:
         self.assertEqual(
             animation_tokens_for_transcript(
                 "Hello, how are you? I can't hear him."
             ),
-            ["HELLO", "HOW_ARE_YOU", "I_CANT_HEAR"],
+            ["HELLO", "HOW", "YOU", "I", "CAN", "HEAR"],
         )
 
-    def test_daily_animation_vocabulary_is_in_provider_allowlist(self) -> None:
-        self.assertIn("HOW_ARE_YOU", SUPPORTED_ANIMATION_TOKENS)
-        self.assertIn("I_CANT_HEAR", SUPPORTED_ANIMATION_TOKENS)
+    def test_real_signer_vocabulary_is_in_provider_allowlist(self) -> None:
+        self.assertIn("HOW", SUPPORTED_ANIMATION_TOKENS)
+        self.assertIn("YOU", SUPPORTED_ANIMATION_TOKENS)
+        self.assertIn("HEAR", SUPPORTED_ANIMATION_TOKENS)
         self.assertEqual(
             len(SUPPORTED_ANIMATION_TOKENS),
             len(set(SUPPORTED_ANIMATION_TOKENS)),
         )
 
     def test_transcript_animation_mapping_is_capped_at_sixteen(self) -> None:
-        transcript = " ".join(["apple arrive"] * 20)
+        transcript = " ".join(["you help"] * 20)
         result = animation_tokens_for_transcript(transcript)
         self.assertEqual(len(result), 16)
-        self.assertEqual(result, ["APPLE", "ARRIVE"] * 8)
+        self.assertEqual(result, ["YOU", "HELP"] * 8)
 
     async def test_speech_service_falls_back_to_transcript_tokens(self) -> None:
         provider = type("Provider", (), {})()
@@ -127,9 +122,10 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
 
     def test_backend_pack_contract_has_unique_tokens(self) -> None:
         self.assertEqual(len(ANIMATION_TOKENS), len(set(ANIMATION_TOKENS)))
+        self.assertEqual(len(ANIMATION_TOKENS), 100)
         self.assertIn("HELLO", ANIMATION_TOKENS)
         self.assertIn("THANK_YOU", ANIMATION_TOKENS)
-        self.assertNotIn("HELP", ANIMATION_TOKENS)
+        self.assertIn("HELP", ANIMATION_TOKENS)
 
     def test_firmware_alias_registry_matches_backend_pack_contract(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -140,16 +136,16 @@ class ProviderAdapterTests(unittest.IsolatedAsyncioTestCase):
             / "app"
             / "sign_animation_player.c"
         ).read_text(encoding="utf-8")
-        daily_include = (
+        pitch_include = (
             repo_root
             / "esp32s3_amoled"
             / "main"
             / "app"
-            / "generated_daily_animation_aliases.inc"
+            / "generated_pitch_animation_aliases.inc"
         ).read_text(encoding="utf-8")
         entries = re.findall(r'\{"([a-z0-9_]+)", "([A-Z0-9]+)"\}', player_source)
         entries.extend(
-            re.findall(r'\{"([a-z0-9_]+)", "([A-Z0-9]+)"\}', daily_include)
+            re.findall(r'\{"([a-z0-9_]+)", "([A-Z0-9]+)"\}', pitch_include)
         )
         self.assertEqual(
             tuple((token.upper(), clip) for token, clip in entries),

@@ -74,6 +74,16 @@ def parse_args() -> argparse.Namespace:
         default=12,
         help="Reconnect and resume this many times after a serial timeout.",
     )
+    parser.add_argument(
+        "--ack-timeout",
+        type=float,
+        default=0.75,
+        help=(
+            "Seconds to wait for each cumulative ACK. If an ACK line is "
+            "corrupted by concurrent device logs, continue streaming; the "
+            "final size/hash verification remains authoritative."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -159,6 +169,28 @@ class DeviceConsole:
         expected = ", ".join(marker.decode("ascii") for marker in markers)
         raise TimeoutError(f"Timed out waiting for device response: {expected}")
 
+    def wait_ack(self, expected: int, timeout: float) -> bool:
+        """Wait for a cumulative ACK, tolerating a log-corrupted ACK line.
+
+        USB delivery is ordered and ``flush`` has already handed the complete
+        Base64 line to the driver.  A missing textual ACK must not leave the
+        ESP and host waiting on each other until the device's 5-second idle
+        timeout.  The device still validates total bytes and FNV before it
+        atomically installs the file.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            raw = self.serial.readline()
+            if not raw:
+                continue
+            clean = ANSI_RE.sub(b"", raw).strip()
+            if b"ERROR " in clean:
+                raise RuntimeError(clean.decode("utf-8", errors="replace"))
+            match = re.search(rb"ACK\s+(\d+)", clean)
+            if match is not None and int(match.group(1)) >= expected:
+                return True
+        return False
+
     def matches(self, item: UploadFile, data: bytes, hash_value: int) -> bool:
         self.send_line(
             f"sd check {item.clip} {item.leaf} {len(data)} {hash_value:08x}"
@@ -166,7 +198,13 @@ class DeviceConsole:
         reply = self.wait_line((b"MATCH ", b"MISS "), timeout=8.0)
         return b"MATCH " in reply
 
-    def upload(self, item: UploadFile, data: bytes, hash_value: int) -> None:
+    def upload(
+        self,
+        item: UploadFile,
+        data: bytes,
+        hash_value: int,
+        ack_timeout: float,
+    ) -> None:
         self.send_line(
             f"sd put {item.clip} {item.leaf} {len(data)} {hash_value:08x}"
         )
@@ -184,12 +222,7 @@ class DeviceConsole:
             self.serial.write(encoded + b"\n")
             self.serial.flush()
             sent += len(chunk)
-            ack = self.wait_line((b"ACK ", b"ERROR "), timeout=10.0)
-            if b"ERROR " in ack:
-                raise RuntimeError(ack.decode("utf-8", errors="replace"))
-            match = re.search(rb"ACK\s+(\d+)", ack)
-            if match is None or int(match.group(1)) != sent:
-                raise RuntimeError(f"Unexpected ACK response: {ack!r}")
+            self.wait_ack(sent, ack_timeout)
         stored = self.wait_line((b"STORED ", b"ERROR "), timeout=10.0)
         if b"ERROR " in stored:
             raise RuntimeError(stored.decode("utf-8", errors="replace"))
@@ -258,7 +291,7 @@ def run_upload(args: argparse.Namespace) -> None:
                 skipped_files += 1
                 action = "skip"
             else:
-                console.upload(item, data, hash_value)
+                console.upload(item, data, hash_value, args.ack_timeout)
                 uploaded_files += 1
                 uploaded_bytes += len(data)
                 action = "sent"

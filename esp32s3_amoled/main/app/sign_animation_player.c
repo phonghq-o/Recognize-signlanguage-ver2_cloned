@@ -37,29 +37,9 @@ typedef struct {
     const char *clip;
 } SdJpegAlias;
 
-/* FAT 8.3 aliases for the verified SignAvatars/WLASL research pack. */
+/* Generated FAT 8.3 aliases for the verified real-signer pitch pack. */
 static const SdJpegAlias JPEG_ALIASES[] = {
-    {"about", "ABOUT"},
-    {"after", "AFTER"},
-    {"again", "AGAIN"},
-    {"agree", "AGREE"},
-    {"airplane", "AIRPLANE"},
-    {"all", "ALL"},
-    {"allow", "ALLOW"},
-    {"almost", "ALMOST"},
-    {"alone", "ALONE"},
-    {"already", "ALREADY"},
-    {"always", "ALWAYS"},
-    {"amazing", "AMAZING"},
-    {"angry", "ANGRY"},
-    {"animal", "ANIMAL"},
-    {"another", "ANOTHER"},
-    {"answer", "ANSWER"},
-    {"apartment", "APT"},
-    {"apple", "APPLE"},
-    {"appointment", "APPT"},
-    {"arrive", "ARRIVE"},
-#include "generated_daily_animation_aliases.inc"
+#include "generated_pitch_animation_aliases.inc"
 };
 
 static lv_obj_t *s_overlay = NULL;

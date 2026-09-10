@@ -116,7 +116,9 @@ class ApiContractTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["request_id"], request_id)
         self.assertEqual(payload["transcript"], "Hello. Can I help you?")
-        self.assertEqual(payload["animation_tokens"], ["HELLO"])
+        self.assertEqual(
+            payload["animation_tokens"], ["HELLO", "CAN", "I", "HELP", "YOU"]
+        )
         self.assertEqual(payload["animation_pack"], ANIMATION_PACK_ID)
 
     def test_speech_rejects_invalid_audio_contract(self) -> None:
@@ -207,7 +209,9 @@ class ApiContractTests(unittest.TestCase):
         result = events[-1]
         self.assertEqual(result["mode"], "streamed_batch")
         self.assertEqual(result["transcript"], "Hello. Can I help you?")
-        self.assertEqual(result["animation_tokens"], ["HELLO"])
+        self.assertEqual(
+            result["animation_tokens"], ["HELLO", "CAN", "I", "HELP", "YOU"]
+        )
 
     def test_unsigned_speech_websocket_is_rejected(self) -> None:
         with self.assertRaises(WebSocketDisconnect) as context:

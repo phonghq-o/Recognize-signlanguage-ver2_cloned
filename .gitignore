@@ -27,6 +27,7 @@ node_modules/
 # Keep the project's animation source tools and regression tests versionable.
 !/tools/signavatars_pipeline/
 !/tools/signavatars_pipeline/*.py
+!/tools/signavatars_pipeline/*.json
 
 # 3. External Embedded ESP Components (TensorFlow Lite Micro, etc.)
 **/components/esp-tflite-micro/**
