@@ -400,6 +400,7 @@ static bool upload_audio(const uint8_t *pcm, size_t pcm_bytes)
         config.user_data = context;
         config.crt_bundle_attach = esp_crt_bundle_attach;
         config.keep_alive_enable = false;
+        config.buffer_size_tx = 1024;
         ESP_LOGI(TAG,
                  "Speech HTTPS attempt %u/%u: bytes=%u timeout=%ums internal_free=%u "
                  "internal_largest=%u psram_free=%u psram_largest=%u",
